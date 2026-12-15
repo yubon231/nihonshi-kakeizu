@@ -304,3 +304,63 @@ main{top:calc(var(--header) + var(--st) + var(--pv))}
   #sheet,#sheet.open{top:calc(var(--header) + var(--st) + var(--pv))}
   .acard,.ap>.aslot{width:210px}
 }
+
+/* ── 操作改善（T044B）：拡大縮小・閉じる・スマホ横向き ── */
+:root{--sl:env(safe-area-inset-left);--sr:env(safe-area-inset-right)}
+#v-tree{touch-action:pan-x pan-y} /* 図の上の2本指は図の拡大に使う。ほかの画面はブラウザ標準の拡大のまま */
+.zin{position:absolute;left:0;top:0;transform-origin:0 0}
+.zoombar{position:fixed;right:calc(12px + var(--sr));bottom:calc(var(--nav) + var(--sb) + var(--peek) + 10px);z-index:15;display:flex;align-items:stretch;
+  border:1px solid var(--bd3);border-radius:20px;background:#14110de8;box-shadow:0 6px 18px #0009;overflow:hidden;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+.zoombar[hidden]{display:none}
+.zoombar button{min-width:40px;height:38px;font-size:19px;color:var(--gold2);line-height:1}
+.zoombar button[data-z="1"]{min-width:54px;font-size:11.5px;color:var(--paper2);border-left:1px solid var(--bd);border-right:1px solid var(--bd);font-variant-numeric:tabular-nums}
+.zoombar button:disabled{color:#5b4f3e;cursor:default}
+.zoombar button:active:not(:disabled){background:#2c241b}
+/* 閉じる：詳細の上部（名前の帯）にあり、本文をスクロールしても隠れない */
+.sclose{margin-left:auto;flex:none;font-size:12.5px;color:var(--paper);border:1px solid var(--bd3);background:#14110d;border-radius:16px;padding:7px 12px;white-space:nowrap}
+.sclose[hidden]{display:none}
+.sclose:active{background:#2c241b}
+#sheet.open .peek .more{display:none}
+.peek .more+.sclose{margin-left:8px}
+#sheet.open .peek .more+.sclose{margin-left:auto}
+.sheetopen{position:fixed;z-index:25;top:calc(var(--header) + var(--st) + var(--pv) + 10px);right:calc(12px + var(--sr));display:flex;flex-direction:column;align-items:flex-end;gap:1px;
+  padding:7px 12px;border:1px solid var(--gold);border-radius:10px;background:#1b1611f0;box-shadow:0 6px 18px #000a;max-width:46vw}
+.sheetopen[hidden]{display:none}
+.sheetopen b{font-size:11px;color:var(--gold2);font-weight:500;letter-spacing:.08em}
+.sheetopen span{font-family:var(--mincho);font-size:13.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+/* PC：閉じると右の欄をしまって図を広げる */
+@media (min-width:900px){
+  .zoombar{bottom:14px;right:calc(400px + 14px)}
+  .sclose{margin-left:auto}
+  body.sheet-off main,body.sheet-off .provis{right:0}
+  body.sheet-off #sheet{display:none}
+  body.sheet-off .zoombar{right:14px}
+}
+/* スマホ横向き：高さを空けるため上下の帯を薄くし、詳細は右から重ねる。左右の安全領域（ノッチ）を避ける */
+@media (orientation:landscape) and (max-height:520px) and (max-width:1100px){
+  :root{--header:44px;--nav:44px;--peek:0px}
+  .top{padding-left:calc(14px + var(--sl));padding-right:calc(14px + var(--sr))}
+  .logo{font-size:15px}.logo small{display:none}
+  .search input{height:30px}.search>svg{top:7px}
+  .suggest{max-height:calc(100vh - var(--header) - 20px)}
+  .botnav{display:flex;padding-left:var(--sl);padding-right:var(--sr)}
+  .botnav a{flex-direction:row;gap:6px;font-size:12px}
+  .botnav svg{width:18px;height:18px}
+  .topnav{display:none}
+  main,main.wide{left:var(--sl);right:var(--sr)}
+  .provis{right:0}
+  #v-tree{padding-bottom:0}
+  #sheet,#sheet.open{left:auto;right:0;top:calc(var(--header) + var(--st) + var(--pv));bottom:calc(var(--nav) + var(--sb));height:auto;width:min(380px,52vw);
+    border-radius:12px 0 0 12px;border-top:0;border-left:1px solid var(--bd3);padding-right:var(--sr);transform:translateX(105%);transition:transform .3s cubic-bezier(.2,.7,.2,1);box-shadow:-10px 0 30px #000a}
+  #sheet.open{transform:none}
+  #sheet:not(.open) .sbody{visibility:visible}
+  .grab,.peek .more{display:none}
+  .peek{padding:10px 14px 8px}
+  .peek .ph{width:46px;height:46px}
+  .peek h2{font-size:17px}
+  .sclose{margin-left:auto}
+  .zoombar{bottom:calc(var(--nav) + var(--sb) + 8px);right:calc(12px + var(--sr))}
+  .legend{bottom:calc(var(--nav) + var(--sb) + 8px);left:calc(12px + var(--sl))}
+  .picker-box{max-height:calc(100vh - 20px)}
+}
+@media (prefers-reduced-motion:reduce){#sheet{transition:none}}

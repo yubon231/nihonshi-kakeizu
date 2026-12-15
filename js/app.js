@@ -11,7 +11,7 @@ const LIM = { sib: 6, sp: 4, kid: 8, gk: 4 };
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const DB = { people: new Map(), list: [], source: '', shards: 1, stats: null, provisional: false };
-const S = { view: null, focus: null, expanded: new Set(), pathA: null, pathB: null, zEra: 'all', zClan: 'all', zSort: 'era', zLimit: 240, q: '', rendered: false, anc: null, ancOpen: new Set() };
+const S = { view: null, focus: null, expanded: new Set(), pathA: null, pathB: null, zEra: 'all', zClan: 'all', zSort: 'era', zLimit: 240, q: '', rendered: false, anc: null, ancOpen: new Set(), zoom: 1, keep: null };
 const P = id => DB.people.get(id);
 
 /* ───────── 表示用の小道具 ───────── */
@@ -298,7 +298,44 @@ function cardHTML(n) {
   const p = P(n.id), size = n.id === S.focus ? 'f' : n.size;
   return `<a class="card ${size}${n.alt ? ' alt' : ''}" href="#/p/${encodeURIComponent(n.id)}" data-id="${esc(n.id)}" style="left:${n.left}px;top:${n.top}px;width:${n.w}px">${ph(p, { tag: true })}<span class="nm">${esc(p.name)}</span><span class="yr">${n.alt ? '別の伝え' : esc(yrs(p))}</span></a>`;
 }
-function renderTree(animate) {
+/* 拡大縮小（T044B）：図は等倍で組み、内側の層（.zin）を transform で縮尺する。線とカードは同じ層にあるのでずれない。
+   #stage は縮尺後の大きさ（画面より小さいときは画面の大きさ）にして、スクロールの範囲を合わせる。 */
+const ZMIN = 0.35, ZMAX = 2.2, Z = { W: 0, H: 0, ox: 0, oy: 0, fx: 0, fy: 0 };
+function sizeStage() {
+  const z = S.zoom, cw = vTree.clientWidth, ch = vTree.clientHeight;
+  const w = Z.W * z, h = Z.H * z;
+  Z.ox = Math.max(0, (cw - w) / 2); Z.oy = Math.max(0, (ch - h) / 2);
+  stage.style.width = Math.max(w, cw) + 'px'; stage.style.height = Math.max(h, ch) + 'px';
+  const zin = stage.firstElementChild;
+  if (zin) { zin.style.transform = `translate(${Z.ox}px,${Z.oy}px) scale(${z})`; }
+  updZoomUI();
+}
+// 画面上の点 (px,py) にある図の点（等倍の座標）
+const toContent = (px, py) => ({ x: (vTree.scrollLeft + px - Z.ox) / S.zoom, y: (vTree.scrollTop + py - Z.oy) / S.zoom });
+const scrollToContent = (c, px, py) => { vTree.scrollLeft = c.x * S.zoom + Z.ox - px; vTree.scrollTop = c.y * S.zoom + Z.oy - py; };
+// 画面の中心が中心人物からどれだけ離れているか（回転・幅の変化・詳細の開閉で同じ所を保つ）
+function keepView() { const c = toContent(vTree.clientWidth / 2, vTree.clientHeight / 2); return { rx: c.x - Z.fx, ry: c.y - Z.fy }; }
+function setZoom(nz, px, py) {
+  nz = Math.min(ZMAX, Math.max(ZMIN, Math.round(nz * 1000) / 1000));
+  let c;
+  if (px == null) {
+    px = vTree.clientWidth / 2; py = vTree.clientHeight / 2;
+    if (Z.ox > 0 || Z.oy > 0) { // 図全体が画面に収まっているときは、中心人物を基準にする
+      const fx = Z.fx * S.zoom + Z.ox - vTree.scrollLeft, fy = Z.fy * S.zoom + Z.oy - vTree.scrollTop;
+      px = Math.min(Math.max(fx, 0), vTree.clientWidth); py = Math.min(Math.max(fy, 0), vTree.clientHeight);
+      c = { x: Z.fx, y: Z.fy };
+    }
+  }
+  c = c || toContent(px, py);
+  S.zoom = nz; sizeStage(); scrollToContent(c, px, py); S.keep = keepView();
+}
+function updZoomUI() {
+  const zb = $('#zoombar'); if (!zb) return;
+  zb.querySelector('[data-z="1"]').textContent = Math.round(S.zoom * 100) + '%';
+  zb.querySelector('[data-z="-"]').disabled = S.zoom <= ZMIN + 1e-6;
+  zb.querySelector('[data-z="+"]').disabled = S.zoom >= ZMAX - 1e-6;
+}
+function renderTree(animate, keep) {
   if (!S.focus) return;
   const before = new Map();
   if (animate) stage.querySelectorAll('.card[data-id]').forEach(el => before.set(el.dataset.id, el.getBoundingClientRect()));
@@ -309,21 +346,25 @@ function renderTree(animate) {
   const W = maxX - minX + padX * 2, H = Math.max(L.height + padY * 2, ch - 1);
   const ox = padX - minX, oy = Math.max(padY, (H - L.height) / 2);
   ns.forEach(n => { n.x += ox; n.y += oy; n.left = n.x - n.w / 2; n.top = n.y; });
-  stage.style.width = W + 'px'; stage.style.height = H + 'px';
-  stage.innerHTML = `<svg class="lines" width="${W}" height="${H}" aria-hidden="true">${lines(L)}</svg>` + ns.map(cardHTML).join('');
+  Z.W = W; Z.H = H;
+  stage.innerHTML = `<div class="zin" style="width:${W}px;height:${H}px"><svg class="lines" width="${W}" height="${H}" aria-hidden="true">${lines(L)}</svg>` + ns.map(cardHTML).join('') + '</div>';
   const f = L.nodes.get(S.focus);
-  vTree.scrollLeft = f.x - cw / 2;
-  vTree.scrollTop = Math.max(0, f.y + f.h / 2 - ch / 2);
+  Z.fx = f.x; Z.fy = f.y + f.h / 2;
+  sizeStage();
+  const k = keep || { rx: 0, ry: 0 };
+  scrollToContent({ x: Z.fx + k.rx, y: Z.fy + k.ry }, cw / 2, ch / 2);
+  S.keep = keepView();
   S.rendered = true;
   if (!animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   stage.querySelector('svg').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 500, easing: 'ease-out' });
   stage.querySelectorAll('.card').forEach(el => {
     const o = before.get(el.dataset.id), r = el.getBoundingClientRect();
-    if (o) el.animate([{ transform: `translate(${o.left - r.left}px,${o.top - r.top}px) scale(${o.width / r.width})`, transformOrigin: '0 0' }, { transform: 'none', transformOrigin: '0 0' }], { duration: 450, easing: 'cubic-bezier(.2,.7,.2,1)' });
+    if (o) el.animate([{ transform: `translate(${(o.left - r.left) / S.zoom}px,${(o.top - r.top) / S.zoom}px) scale(${o.width / r.width})`, transformOrigin: '0 0' }, { transform: 'none', transformOrigin: '0 0' }], { duration: 450, easing: 'cubic-bezier(.2,.7,.2,1)' });
     else el.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 420, easing: 'ease-out' });
   });
 }
 stage.addEventListener('click', e => {
+  if (Date.now() - pinchAt < 450) { e.preventDefault(); e.stopPropagation(); return; }
   const m = e.target.closest('[data-more]');
   if (m) {
     if (m.dataset.go) { location.hash = '#/p/' + encodeURIComponent(m.dataset.go); return; }
@@ -332,11 +373,89 @@ stage.addEventListener('click', e => {
     renderTree(true); return;
   }
   const c = e.target.closest('.card[data-id]');
-  if (c && c.dataset.id === S.focus) { e.preventDefault(); sheet.classList.add('open'); }
+  if (c && c.dataset.id === S.focus) { e.preventDefault(); openSheet(); }
+});
+
+/* 2本指の拡大縮小（スマホ）・ctrl+ホイール／トラックパッドのピンチ（PC）。ほかの画面ではブラウザ標準の拡大をそのまま使える */
+let pinch = null, pinchAt = 0;
+const vtRect = () => vTree.getBoundingClientRect();
+const mid = (a, b) => ({ x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 });
+const dist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+vTree.addEventListener('touchstart', e => {
+  if (e.touches.length !== 2) return;
+  const r = vtRect(), m = mid(e.touches[0], e.touches[1]);
+  pinch = { d: dist(e.touches[0], e.touches[1]) || 1, z: S.zoom, c: toContent(m.x - r.left, m.y - r.top) };
+}, { passive: true });
+vTree.addEventListener('touchmove', e => {
+  if (!pinch || e.touches.length !== 2) return;
+  e.preventDefault();
+  const r = vtRect(), m = mid(e.touches[0], e.touches[1]);
+  S.zoom = Math.min(ZMAX, Math.max(ZMIN, pinch.z * dist(e.touches[0], e.touches[1]) / pinch.d));
+  sizeStage(); scrollToContent(pinch.c, m.x - r.left, m.y - r.top);
+  pinchAt = Date.now();
+}, { passive: false });
+const endPinch = e => { if (pinch && e.touches.length < 2) { pinch = null; pinchAt = Date.now(); S.keep = keepView(); } };
+vTree.addEventListener('touchend', endPinch); vTree.addEventListener('touchcancel', endPinch);
+vTree.addEventListener('gesturestart', e => e.preventDefault()); // iOS Safari：図の上では画面全体の拡大の代わりに図を拡大する
+vTree.addEventListener('wheel', e => {
+  if (!e.ctrlKey) return;
+  e.preventDefault();
+  const r = vtRect();
+  setZoom(S.zoom * Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top);
+}, { passive: false });
+let gz = null; // macOS Safari のトラックパッド
+vTree.addEventListener('gesturechange', e => { if (e.scale == null) return; e.preventDefault(); const r = vtRect(); if (!gz) gz = S.zoom; setZoom(gz * e.scale, e.clientX - r.left, e.clientY - r.top); });
+vTree.addEventListener('gestureend', () => { gz = null; });
+vTree.addEventListener('scroll', () => { if (!pinch && S.rendered) S.keep = keepView(); }, { passive: true });
+const zoombar = document.createElement('div');
+zoombar.className = 'zoombar'; zoombar.id = 'zoombar'; zoombar.setAttribute('role', 'group'); zoombar.setAttribute('aria-label', '家系図の拡大縮小');
+zoombar.innerHTML = '<button type="button" data-z="-" aria-label="縮小">−</button><button type="button" data-z="1" aria-label="等倍に戻す" title="等倍に戻す">100%</button><button type="button" data-z="+" aria-label="拡大">＋</button>';
+document.body.appendChild(zoombar);
+zoombar.addEventListener('click', e => {
+  const b = e.target.closest('[data-z]'); if (!b) return;
+  const z = b.dataset.z;
+  setZoom(z === '+' ? S.zoom * 1.25 : z === '-' ? S.zoom / 1.25 : 1);
+});
+addEventListener('keydown', e => { // ctrl／⌘の組み合わせはブラウザの拡大に任せる
+  if (S.view !== 'tree' || e.target.closest?.('input,textarea,select') || e.altKey || e.ctrlKey || e.metaKey) return;
+  if (e.key === '+' || e.key === '=') { e.preventDefault(); setZoom(S.zoom * 1.25); }
+  else if (e.key === '-') { e.preventDefault(); setZoom(S.zoom / 1.25); }
+  else if (e.key === '0') { e.preventDefault(); setZoom(1); }
 });
 
 /* ───────── 人物詳細 ───────── */
 const sheet = $('#sheet');
+/* 詳細の表示：スマホ縦は下から（閉じると名前の帯だけ残る）、スマホ横は右から重ねる、PC は右の欄（閉じると図が広がる） */
+const mqSide = matchMedia('(orientation: landscape) and (max-height: 520px) and (max-width: 1100px)');
+const mqDesk = matchMedia('(min-width: 900px)');
+const layoutMode = () => (mqSide.matches ? 'side' : mqDesk.matches ? 'desk' : 'phone');
+const sheetBtn = document.createElement('button');
+sheetBtn.type = 'button'; sheetBtn.id = 'sheetopen'; sheetBtn.className = 'sheetopen'; sheetBtn.hidden = true;
+document.body.appendChild(sheetBtn);
+function syncSheetUI() {
+  const mode = layoutMode(), tree = S.view === 'tree';
+  document.body.dataset.lay = mode;
+  const off = mode === 'desk' ? document.body.classList.contains('sheet-off') : mode === 'side' ? !sheet.classList.contains('open') : false;
+  sheetBtn.hidden = !(tree && off);
+  if (!sheetBtn.hidden) sheetBtn.innerHTML = `<b>人物詳細</b><span>${esc(P(S.focus)?.name || '')}</span>`;
+  zoombar.hidden = !tree;
+  const c = sheet.querySelector('[data-close]'); if (c) c.hidden = mode === 'phone' && !sheet.classList.contains('open');
+}
+function openSheet() {
+  const keep = S.keep, wasOff = document.body.classList.contains('sheet-off');
+  document.body.classList.remove('sheet-off'); sheet.classList.add('open'); syncSheetUI();
+  if (wasOff && layoutMode() === 'desk' && S.view === 'tree') renderTree(false, keep);
+}
+function closeSheet() {
+  const keep = S.keep, mode = layoutMode();
+  sheet.classList.remove('open');
+  if (mode === 'desk') document.body.classList.add('sheet-off');
+  syncSheetUI();
+  if (mode === 'desk' && S.view === 'tree') renderTree(false, keep); // 図の幅が変わっても同じ所を表示
+  (mode === 'phone' ? sheet.querySelector('[data-open]') : sheetBtn)?.focus({ preventScroll: true });
+}
+sheetBtn.addEventListener('click', openSheet);
+addEventListener('keydown', e => { if (e.key === 'Escape' && !e.target.closest?.('input') && (sheet.classList.contains('open') || layoutMode() === 'desk') && !document.body.classList.contains('sheet-off') && S.view === 'tree') closeSheet(); });
 const DISP_FIELD = { birth: '生年', death: '没年', identity: '人物', titles: '肩書', summary: '概要' };
 function relChip(q, label, l, owner) {
   const r = owner?.rn?.[q.id];
@@ -388,6 +507,7 @@ function renderSheet() {
     ${ph(p)}
     <div><h2>${esc(p.name)}</h2><div class="kana">${esc(p.kana)}</div><div class="yrs">${esc(yrs(p))}　${esc(kyonen(p))}</div></div>
     <button class="more" type="button" data-open>詳しく</button>
+    <button class="sclose" type="button" data-close aria-label="人物詳細を閉じる">× 閉じる</button>
   </div>
   <div class="sbody">
     ${DB.source === 'sample' ? '<div class="samplebar">試作データを表示しています。本番の人物データではありません。</div>' : ''}
@@ -411,11 +531,13 @@ function renderSheet() {
     <p class="note">${p.img ? 'イラストは時代考証にもとづく想像図です。' : 'この人物のイラストは制作中です。仮のシルエットを表示しています。'}</p>
   </div>`;
   sheet.querySelector('.sbody').scrollTop = 0;
+  syncSheetUI();
 }
 sheet.addEventListener('click', e => {
   if (e.target.closest('.rels a')) return; // リンク先へ移動（シートは開いたまま）
-  if (e.target.closest('.grab')) { sheet.classList.toggle('open'); return; }
-  if (e.target.closest('[data-open]') || e.target.closest('.peek')) sheet.classList.add('open');
+  if (e.target.closest('[data-close]')) { closeSheet(); return; }
+  if (e.target.closest('.grab')) { sheet.classList.contains('open') ? closeSheet() : openSheet(); return; }
+  if (e.target.closest('[data-open]') || e.target.closest('.peek')) { if (!sheet.classList.contains('open')) openSheet(); }
 });
 
 /* ───────── 図鑑 ───────── */
@@ -645,7 +767,8 @@ function show(v) {
   const was = S.view; S.view = v;
   for (const [k] of VIEWS) $('#v-' + k).classList.toggle('on', k === v);
   $('#legend').hidden = v !== 'tree';
-  sheet.hidden = v !== 'tree' && innerWidth < 900;
+  sheet.hidden = v !== 'tree' && layoutMode() !== 'desk';
+  syncSheetUI();
   if (v !== 'zukan' && S.q) { S.q = ''; }
   renderNav();
   return was !== v;
@@ -683,7 +806,20 @@ $('#legend .lgt').addEventListener('click', e => {
   e.currentTarget.setAttribute('aria-expanded', !lg.classList.contains('mini'));
 });
 let rt;
-addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (S.view === 'tree') renderTree(false); sheet.hidden = S.view !== 'tree' && innerWidth < 900; }, 120); });
+let lastMode = null;
+addEventListener('resize', () => {
+  const keep = S.keep; // 回転・幅の変化の前に見ていた所
+  clearTimeout(rt); rt = setTimeout(() => {
+    const mode = layoutMode();
+    if (lastMode && mode !== lastMode && mode !== 'desk') document.body.classList.remove('sheet-off');
+    if (lastMode && mode !== lastMode && mode === 'side') sheet.classList.remove('open'); // 横向きにしたら図を広く見せる
+    lastMode = mode;
+    sheet.hidden = S.view !== 'tree' && mode !== 'desk';
+    syncSheetUI();
+    if (S.view === 'tree' && S.rendered) renderTree(false, keep);
+  }, 150);
+});
+lastMode = layoutMode();
 addEventListener('hashchange', route);
 
 /* データ：最初に索引（index.json）だけを読み、詳細は表示する人物の分だけ data/p/{n}.json から読む（企画書 §4.1 の7） */
