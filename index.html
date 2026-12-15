@@ -1,10 +1,67 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="ja">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="robots" content="noindex">
-  <title>日本史 大家系図図鑑</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#14110d">
+<meta name="description" content="日本史の人物を1つの家系図にまとめた図鑑">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="大家系図">
+<title>日本史 大家系図図鑑</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="css/app.css">
 </head>
-<body></body>
+<body>
+
+<header class="top">
+  <a class="logo" href="#/" aria-label="トップへ">大家系図図鑑<small>NIHONSHI KAKEIZU</small></a>
+  <nav class="topnav" id="topnav" aria-label="画面の切り替え"></nav>
+  <div class="search" role="search">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+    <input id="q" type="search" placeholder="人物を検索" autocomplete="off" enterkeyhint="search" aria-label="人物名・読み・別名で検索">
+    <div class="suggest" id="suggest" role="listbox"></div>
+  </div>
+</header>
+
+<div class="provis" id="provis" hidden></div>
+
+<main id="main">
+  <section class="view" id="v-tree" aria-label="家系図"><div id="stage"></div></section>
+  <section class="view" id="v-anc" aria-label="祖先を遡る"></section>
+  <section class="view" id="v-zukan" aria-label="図鑑"></section>
+  <section class="view" id="v-path" aria-label="つながりを辿る"></section>
+  <div class="loading" id="loading">読み込み中…</div>
+</main>
+
+<div class="legend mini" id="legend">
+  <button class="lgt" type="button" aria-expanded="false">線の凡例</button>
+  <svg viewBox="0 0 26 8"><path d="M0 4H26" class="ln"/></svg><span>実子</span>
+  <svg viewBox="0 0 26 8"><path d="M0 2.5H26M0 5.5H26" class="ln sp"/></svg><span>婚姻</span>
+  <svg viewBox="0 0 26 8"><path d="M0 4H26" class="ln adopt"/></svg><span>養子</span>
+  <svg viewBox="0 0 26 8"><path d="M0 4H26" class="ln yushi"/></svg><span>猶子</span>
+  <svg viewBox="0 0 26 8"><path d="M0 4H26" class="ln lineage"/></svg><span>系譜（中略）</span>
+  <svg viewBox="0 0 26 8"><path d="M0 4H26" class="ln disp"/></svg><span>別の伝え（異説）</span>
+  <i class="lslot st-u"></i><span>父母の枠：調査中</span>
+  <i class="lslot st-r"></i><span>父母の枠：記録なし</span>
+</div>
+
+<aside id="sheet" aria-label="人物詳細"></aside>
+
+<nav class="botnav" id="botnav" aria-label="画面の切り替え"></nav>
+
+<div class="picker" id="picker" hidden>
+  <div class="picker-box" role="dialog" aria-modal="true" aria-label="人物を選ぶ">
+    <div class="picker-head"><input id="pq" type="search" placeholder="人物を検索" autocomplete="off"><button type="button" id="pclose">閉じる</button></div>
+    <div class="picker-list" id="plist"></div>
+  </div>
+</div>
+
+<noscript><p style="padding:80px 20px;color:#efe6d2">このサイトの表示には JavaScript が必要です。</p></noscript>
+<script src="js/app.js"></script>
+</body>
 </html>

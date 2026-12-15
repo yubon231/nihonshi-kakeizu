@@ -1,0 +1,759 @@
+/* 日本史 大家系図図鑑 — 画面の仕様は design/README.md、データ形式は work/data-format.md を参照 */
+'use strict';
+(() => {
+const ERAS = ['神話', '古墳', '飛鳥', '奈良', '平安', '鎌倉', '南北朝', '室町', '戦国', '安土桃山', '江戸', '幕末'];
+const DEFAULT_FOCUS = ['tokugawa-ieyasu', 'minamoto-no-yoritomo', 'amaterasu'];
+const PR = { biological: 0, adoptive: 1, yushi: 2, lineage: 3 };
+const SZ = { f: { w: 116, h: 160 }, n: { w: 84, h: 120 }, s: { w: 62, h: 84 } };
+const GAP = 14, SGAP = 30, VGAP = 58;
+const LIM = { sib: 6, sp: 4, kid: 8, gk: 4 };
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const DB = { people: new Map(), list: [], source: '', shards: 1, stats: null, provisional: false };
+const S = { view: null, focus: null, expanded: new Set(), pathA: null, pathB: null, zEra: 'all', zClan: 'all', zSort: 'era', zLimit: 240, q: '', rendered: false, anc: null, ancOpen: new Set() };
+const P = id => DB.people.get(id);
+
+/* ───────── 表示用の小道具 ───────── */
+const yr = d => (d && d.year != null ? `${d.year}${d.approx ? '頃' : ''}` : '?');
+const yrs = p => (p.birth?.year == null && p.death?.year == null ? '生没年不詳' : `${yr(p.birth)}–${yr(p.death)}`);
+function kyonen(p) {
+  const b = p.birth?.year, d = p.death?.year;
+  if (b == null || d == null) return '享年不詳';
+  return p.birth.approx || p.death.approx ? `享年${d - b + 1}頃` : `享年${d - b + 1}（数え）`;
+}
+const birthKey = p => p.birth?.year ?? (p.death?.year != null ? p.death.year - 40 : 99999);
+const byBirth = (a, b) => birthKey(a) - birthKey(b);
+const HIST = { historical: '史実', legendary: '伝承', disputed: '実在に議論あり' };
+
+function ph(p, opt = {}) {
+  const g = p.gender === 'female' ? 'f' : p.gender === 'male' ? 'm' : 'u';
+  const tag = opt.tag && p.historicity !== 'historical' ? `<span class="tag">${p.historicity === 'legendary' ? '伝承' : '議論あり'}</span>` : '';
+  if (p.img) return `<span class="ph"><img src="img/${opt.big ? 'portrait' : 'thumb'}/${esc(p.id)}.webp" alt="" loading="lazy" decoding="async">${tag}</span>`;
+  const hair = g === 'f' ? '<path d="M31 46C29 18 71 18 69 46L74 100H26Z" opacity=".75"/>' : g === 'm' ? '<path d="M37 30C38 14 62 14 63 30Z"/>' : '';
+  return `<span class="ph g-${g}${p.historicity === 'legendary' ? ' legendary' : ''}"><svg class="sil" viewBox="0 0 100 100" preserveAspectRatio="xMidYMax meet" aria-hidden="true">${hair}<ellipse cx="50" cy="42" rx="14" ry="17"/><path d="M12 100C14 74 33 64 50 64S86 74 88 100Z"/></svg>${tag}</span>`;
+}
+
+/* ───────── 検索 ───────── */
+const KYU = { 澤: '沢', 邊: '辺', 邉: '辺', 濱: '浜', 齋: '斎', 齊: '斉', 嶋: '島', 國: '国', 條: '条', 藏: '蔵', 德: '徳', 髙: '高', 﨑: '崎', 櫻: '桜', 廣: '広', 實: '実', 與: '与', 傳: '伝', 惠: '恵', 榮: '栄', 禮: '礼', 壽: '寿', 圓: '円', 龜: '亀', 鷗: '鴎', 眞: '真' };
+const norm = s => String(s ?? '').normalize('NFKC')
+  .replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60))
+  .replace(/./gu, c => KYU[c] || c)
+  .replace(/[\s・･、。,.「」『』（）()〈〉\-ー－]/g, '').toLowerCase();
+function indexPeople() {
+  for (const p of DB.list) {
+    p._n = [norm(p.name), norm(p.kana)];
+    p._a = (p.aliases || []).flatMap(a => [norm(a.name), norm(a.kana)]).filter(Boolean);
+  }
+}
+function search(q, limit = 10) {
+  const n = norm(q);
+  if (!n) return [];
+  const hit = [];
+  for (const p of DB.list) {
+    let s = -1;
+    if (p._n[0].startsWith(n)) s = 0;
+    else if (p._n[1].startsWith(n)) s = 1;
+    else if (p._n.some(x => x.includes(n))) s = 2;
+    else if (p._a.some(x => x.startsWith(n))) s = 3;
+    else if (p._a.some(x => x.includes(n))) s = 4;
+    if (s >= 0) hit.push([s, p]);
+  }
+  hit.sort((a, b) => a[0] - b[0] || byBirth(a[1], b[1]));
+  return hit.slice(0, limit).map(h => h[1]);
+}
+const srow = (p, i, sel) => `<button class="srow" type="button" role="option" data-id="${esc(p.id)}" aria-selected="${i === sel}">${ph(p)}<span><b>${esc(p.name)}</b><small>${esc(p.kana)}・${esc(yrs(p))}${p.titles?.[0] ? '・' + esc(p.titles[0]) : ''}</small></span></button>`;
+
+/* ───────── 関係の整理 ───────── */
+const uniq = arr => { const seen = new Set(); return arr.filter(l => !seen.has(l.id) && seen.add(l.id)); };
+const gOrder = l => (P(l.id).gender === 'male' ? 0 : 1);
+const parentsOf = p => uniq([...(p.up || [])].sort((a, b) => PR[a.kind] - PR[b.kind] || gOrder(a) - gOrder(b)));
+const childrenOf = p => uniq([...(p.down || [])].sort((a, b) => PR[a.kind] - PR[b.kind])).sort((a, b) => byBirth(P(a.id), P(b.id)));
+const spousesOf = p => [...(p.spouses || [])].sort((a, b) => (a.order ?? 99) - (b.order ?? 99) || byBirth(P(a.id), P(b.id)));
+function siblingsOf(p) {
+  const out = new Map();
+  for (const u of p.up || []) {
+    if (u.kind !== 'biological' && u.kind !== 'adoptive') continue;
+    for (const d of P(u.id).down || []) if ((d.kind === 'biological' || d.kind === 'adoptive') && d.id !== p.id && !out.has(d.id)) out.set(d.id, { id: d.id });
+  }
+  for (const s of p.siblings || []) if (!out.has(s.id)) out.set(s.id, { id: s.id, explicit: true, kind: s.kind, d: s.d });
+  return [...out.values()].sort((a, b) => byBirth(P(a.id), P(b.id)));
+}
+function siblingLabel(p, q, link) {
+  const pb = (p.up || []).filter(u => u.kind === 'biological').map(u => u.id);
+  const qb = (q.up || []).filter(u => u.kind === 'biological').map(u => u.id);
+  const shared = pb.filter(id => qb.includes(id));
+  let half = '';
+  if (link?.kind === 'half') half = 'HALF';
+  else if (pb.length === 2 && qb.length === 2 && shared.length === 1) half = P(shared[0]).gender === 'male' ? '異母' : '異父';
+  const older = p.birth?.year != null && q.birth?.year != null ? q.birth.year < p.birth.year : null;
+  const word = q.gender === 'female' ? (older == null ? '姉妹' : older ? '姉' : '妹') : (older == null ? '兄弟' : older ? '兄' : '弟');
+  return half === 'HALF' ? `${word}（片親のみ同じ）` : half + word;
+}
+/* 父母の枠の状態（企画書 §4.1 の6）。記録なし・親を持たない・調査中を区別する */
+const SLOT_TEXT = { unrecorded: '記録なし', none: '史料上、親を持たない', unresearched: '調査中' };
+const SLOT_CLS = { unrecorded: 'st-r', none: 'st-n', unresearched: 'st-u' };
+const bioParents = p => (p.up || []).filter(l => l.kind === 'biological' && !l.d);
+const altParents = p => (p.up || []).filter(l => l.kind === 'biological' && l.d);
+function slotParents(p) { // 異説でない実親を父・母の枠に振り分ける
+  const out = { father: null, mother: null };
+  for (const l of bioParents(p)) {
+    const g = P(l.id).gender;
+    if (g === 'male' && !out.father) out.father = l; else if (g === 'female' && !out.mother) out.mother = l;
+    else if (!out.father && !p.slot.father) out.father = l; else if (!out.mother) out.mother = l;
+  }
+  return out;
+}
+const slotChecked = (p, key) => p.parentStatus?.[key]?.checked || [];
+const srcText = (p, id) => { const r = p.rn?.[id]; return r?.src?.length ? r.src.join('・') : ''; };
+function upLabel(target, l) {
+  const m = target.gender === 'male';
+  if (l.kind === 'biological') return m ? '父' : '母';
+  if (l.kind === 'adoptive') return m ? '養父' : '養母';
+  if (l.kind === 'yushi') return m ? '猶父' : '猶母';
+  return l.gen ? `${l.gen}代前の祖先` : '祖先（代数不詳）';
+}
+function downLabel(l) {
+  if (l.kind === 'biological') return '子';
+  if (l.kind === 'adoptive') return '養子';
+  if (l.kind === 'yushi') return '猶子';
+  return l.gen ? `${l.gen}代あとの子孫` : '子孫（代数不詳）';
+}
+
+/* ───────── 家系図の配置 ───────── */
+function layout(fid) {
+  const F = P(fid);
+  const nodes = new Map(), rows = { '-2': [], '-1': [], 0: [], 1: [], 2: [] };
+  const add = (id, row, size, dx, meta = {}) => {
+    if (nodes.has(id)) return null;
+    const n = { id, row, size, dx, w: SZ[size].w, h: SZ[size].h, ...meta };
+    nodes.set(id, n); rows[row].push(n); return n;
+  };
+  const more = (key, row, size, dx, count, meta = {}) => add('more:' + key, row, size, dx, { more: key, count, ...meta });
+  const ex = k => S.expanded.has(fid + ':' + k);
+
+  add(fid, 0, 'f', 0);
+  // 兄弟姉妹（左）
+  let sibs = siblingsOf(F), hiddenSib = 0;
+  if (sibs.length > LIM.sib && !ex('sib')) {
+    const fb = birthKey(F);
+    const keep = new Set([...sibs].sort((a, b) => Math.abs(birthKey(P(a.id)) - fb) - Math.abs(birthKey(P(b.id)) - fb)).slice(0, LIM.sib).map(s => s.id));
+    hiddenSib = sibs.length - keep.size; sibs = sibs.filter(s => keep.has(s.id));
+  }
+  let cx = -SZ.f.w / 2 - GAP;
+  for (const s of [...sibs].reverse()) { add(s.id, 0, 'n', cx - SZ.n.w / 2, { sib: s }); cx -= SZ.n.w + GAP; }
+  if (hiddenSib) more('sib', 0, 'n', cx - SZ.n.w / 2, hiddenSib);
+  // 配偶者（右）
+  let sps = spousesOf(F), hiddenSp = 0;
+  if (sps.length > LIM.sp && !ex('sp')) { hiddenSp = sps.length - LIM.sp; sps = sps.slice(0, LIM.sp); }
+  let rx = SZ.f.w / 2 + SGAP;
+  sps.forEach((s, i) => { add(s.id, 0, 'n', rx + SZ.n.w / 2, { spIdx: i }); rx += SZ.n.w + SGAP; });
+  if (hiddenSp) more('sp', 0, 'n', rx + SZ.n.w / 2, hiddenSp);
+
+  // 親（上1段）
+  // 父母の枠：実親（父・母）→ 養親など → 「別の伝え」の親。うまらない枠は状態のカード（調査中・記録なし・親を持たない）
+  const sp0 = slotParents(F), ps = [];
+  ps.push(sp0.father ? { id: sp0.father.id } : { id: 'slot:father', slot: 'father' });
+  ps.push(sp0.mother ? { id: sp0.mother.id } : { id: 'slot:mother', slot: 'mother' });
+  for (const l of parentsOf(F)) if (l.kind !== 'biological' && !ps.some(x => x.id === l.id)) ps.push({ id: l.id });
+  for (const l of altParents(F)) if (!ps.some(x => x.id === l.id)) ps.push({ id: l.id, alt: true });
+  const row0core = rows[0].filter(n => !n.more && !n.spIdx && n.spIdx !== 0);
+  const pc = row0core.reduce((a, n) => a + n.dx, 0) / row0core.length;
+  placeRow(ps.map((x, i) => ({ id: x.id, size: 'n', gapBefore: x.alt && !ps[i - 1]?.alt ? SGAP * 2 : i === 1 ? SGAP : GAP })), pc)
+    .forEach(([id, dx], i) => add(id, -1, 'n', dx, ps[i].slot ? { slot: ps[i].slot, st: F.slot[ps[i].slot] || 'unresearched' } : ps[i].alt ? { alt: true } : {}));
+  // 祖父母（上2段）
+  for (const n of [...rows['-1']]) {
+    if (n.slot) continue;
+    const gps = parentsOf(P(n.id)).filter(l => !l.d).slice(0, 2);
+    placeRow(gps.map(l => ({ id: l.id, size: 's', gapBefore: SGAP - 8 })), n.dx).forEach(([id, dx]) => add(id, -2, 's', dx));
+  }
+
+  // 子（下1段）：配偶者ごと → その他 → 系譜上の子孫
+  let kids = childrenOf(F), hiddenKid = 0;
+  if (kids.length > LIM.kid && !ex('kid')) { hiddenKid = kids.length - LIM.kid; kids = kids.slice(0, LIM.kid); }
+  const groups = new Map([['self', []]]);
+  sps.forEach(s => groups.set(s.id, []));
+  groups.set('lineage', []);
+  for (const k of kids) {
+    if (k.kind === 'lineage') { groups.get('lineage').push(k); continue; }
+    const other = (P(k.id).up || []).find(u => u.kind === 'biological' && u.id !== fid && groups.has(u.id));
+    groups.get(other ? other.id : 'self').push(k);
+  }
+  let lastC = 0, placed = false;
+  for (const [g, list] of groups) {
+    if (!list.length) continue;
+    let c = 0;
+    if (g === 'lineage') c = placed ? lastC + (SZ.n.w + GAP) * 1.5 : 0;
+    else if (g !== 'self') { const s = nodes.get(g); c = s.dx - s.w / 2 - SGAP / 2; }
+    list.forEach((k, i) => add(k.id, 1, 'n', c + (i - (list.length - 1) / 2) * (SZ.n.w + GAP)));
+    lastC = placed ? Math.max(lastC, c + ((list.length - 1) / 2) * (SZ.n.w + GAP)) : c + ((list.length - 1) / 2) * (SZ.n.w + GAP);
+    placed = true;
+  }
+  if (hiddenKid) more('kid', 1, 'n', lastC + SZ.n.w + GAP, hiddenKid);
+  // 孫（下2段）
+  for (const n of [...rows[1]]) {
+    if (n.more) continue;
+    const gk = childrenOf(P(n.id));
+    const show = gk.slice(0, LIM.gk);
+    show.forEach((k, i) => add(k.id, 2, 's', n.dx + (i - (show.length - (gk.length > LIM.gk ? 0 : 1)) / 2) * (SZ.s.w + GAP)));
+    if (gk.length > LIM.gk) more('go:' + n.id, 2, 's', n.dx + (show.length / 2) * (SZ.s.w + GAP), gk.length - LIM.gk, { go: n.id });
+  }
+
+  // 重なりの解消（中段は固定）
+  for (const r of ['-2', '-1', '1', '2']) {
+    const arr = rows[r]; if (!arr.length) continue;
+    const x = [];
+    arr.forEach((n, i) => { x[i] = i ? Math.max(n.dx, x[i - 1] + arr[i - 1].w / 2 + GAP + n.w / 2) : n.dx; });
+    const shift = arr.reduce((a, n, i) => a + (x[i] - n.dx), 0) / arr.length;
+    arr.forEach((n, i) => { n.x = x[i] - shift; });
+  }
+  rows[0].forEach(n => { n.x = n.dx; });
+  let y = 0;
+  for (const r of ['-2', '-1', 0, 1, 2]) {
+    if (!rows[r].length) continue;
+    const h = Math.max(...rows[r].map(n => n.h));
+    rows[r].forEach(n => { n.y = y + (h - n.h) / 2; });
+    y += h + VGAP;
+  }
+  return { nodes, height: y - VGAP, fid };
+}
+function placeRow(items, center) {
+  if (!items.length) return [];
+  let x = 0; const xs = [];
+  items.forEach((it, i) => { if (i) x += SZ[items[i - 1].size].w / 2 + it.gapBefore + SZ[it.size].w / 2; xs.push(x); });
+  const off = center - x / 2;
+  return items.map((it, i) => [it.id, xs[i] + off]);
+}
+
+/* ───────── 線 ───────── */
+function lines(L) {
+  const out = [], N = L.nodes, real = [...N.values()].filter(n => !n.more && !n.slot);
+  const cy = n => n.y + n.w / 2;
+  // 婚姻
+  const done = new Set();
+  for (const n of real) for (const s of P(n.id).spouses || []) {
+    const m = N.get(s.id);
+    if (!m || m.more || m.row !== n.row) continue;
+    const key = [n.id, s.id].sort().join('|');
+    if (done.has(key)) continue; done.add(key);
+    const [a, b] = n.x < m.x ? [n, m] : [m, n];
+    const yy = Math.min(cy(a), cy(b)) + (b.spIdx ?? a.spIdx ?? 0) * 8;
+    const x0 = a.x + a.w / 2, x1 = b.x - b.w / 2;
+    out.push(`<path class="sp${s.d ? ' disp' : ''}" d="M${x0} ${yy - 1.6}H${x1}M${x0} ${yy + 1.6}H${x1}"/>`);
+  }
+  // 親子（同じ親の組ごとに束ねる）
+  const groups = new Map();
+  for (const c of real) {
+    const vis = uniq([...(P(c.id).up || [])]).filter(l => { const m = N.get(l.id); return m && m.row === c.row - 1; });
+    const bio = vis.filter(l => l.kind === 'biological' && !l.d);
+    const put = (key, pars, link) => { if (!groups.has(key)) groups.set(key, { pars, kind: link.kind, kids: [] }); groups.get(key).kids.push({ n: c, l: link }); };
+    if (bio.length === 2) put('B:' + bio.map(l => l.id).sort().join('|'), bio.map(l => N.get(l.id)), { kind: 'biological' });
+    else if (bio.length === 1) put(`1:${bio[0].id}:biological`, [N.get(bio[0].id)], bio[0]);
+    for (const l of vis) if (l.kind !== 'biological' || l.d) put(`1:${l.id}:${l.kind}${l.d ? ':d' : ''}`, [N.get(l.id)], l);
+  }
+  let gi = 0;
+  for (const g of groups.values()) {
+    let sx, sy;
+    if (g.pars.length === 2) {
+      const [a, b] = [...g.pars].sort((p, q) => p.x - q.x);
+      const gap = b.x - b.w / 2 - (a.x + a.w / 2);
+      sx = b.x - b.w / 2 - Math.min(SGAP, Math.max(gap, 0)) / 2;
+      sy = Math.min(cy(a), cy(b)) + (b.spIdx ?? 0) * 8;
+    } else { const p = g.pars[0]; sx = p.x; sy = p.y + p.h - 2; }
+    const top = Math.min(...g.kids.map(k => k.n.y));
+    const barY = top - VGAP / 2 + ((gi++ % 3) - 1) * 5;
+    const xs = g.kids.map(k => k.n.x);
+    const kc = { adoptive: 'adopt', yushi: 'yushi', lineage: 'lineage' }[g.kind] || '';
+    const allD = g.kids.every(k => k.l.d);
+    out.push(`<path class="${kc}${allD ? ' disp' : ''}" d="M${sx} ${sy}V${barY}M${Math.min(sx, ...xs)} ${barY}H${Math.max(sx, ...xs)}"/>`);
+    for (const { n, l } of g.kids) {
+      out.push(`<path class="${kc}${l.d ? ' disp' : ''}" d="M${n.x} ${barY}V${n.y}"/>`);
+      if (g.kind === 'lineage') {
+        const t = l.gen ? `${l.gen}代` : '数代', w = t.length * 10 + 10, my = (barY + n.y) / 2;
+        out.push(`<g class="gen"><rect x="${n.x - w / 2}" y="${my - 7.5}" width="${w}" height="15" rx="3"/><text x="${n.x}" y="${my}">${t}</text></g>`);
+      }
+    }
+  }
+  // 親が表示されていない兄弟姉妹（明示的な sibling 関係）
+  const F = N.get(L.fid);
+  for (const n of real) {
+    if (n.row !== 0 || !n.sib?.explicit) continue;
+    const yTop = Math.min(n.y, F.y) - 12;
+    out.push(`<path class="sib${n.sib.d ? ' disp' : ''}" d="M${n.x} ${n.y}V${yTop}H${F.x}V${F.y}"/>`);
+  }
+  return out.join('');
+}
+
+/* ───────── 家系図の描画 ───────── */
+const vTree = $('#v-tree'), stage = $('#stage');
+function cardHTML(n) {
+  if (n.more) {
+    const label = n.go ? `${esc(P(n.go).name)}の子をすべて見る` : 'ほかの人物を表示';
+    return `<button class="card ${n.size} more" type="button" data-more="${esc(n.more)}" ${n.go ? `data-go="${esc(n.go)}"` : ''} style="left:${n.left}px;top:${n.top}px;width:${n.w}px" aria-label="${label}"><span class="ph">＋${n.count}</span><span class="nm">${n.go ? 'ほか' : 'ほかに'}${n.count}人</span></button>`;
+  }
+  if (n.slot) {
+    const who = n.slot === 'father' ? '父' : '母';
+    return `<a class="card ${n.size} ghost ${SLOT_CLS[n.st]}" href="#/a/${encodeURIComponent(S.focus)}" style="left:${n.left}px;top:${n.top}px;width:${n.w}px" aria-label="${who}：${SLOT_TEXT[n.st]}"><span class="ph"><b>${who}</b><i>${n.st === 'none' ? '親を持たない' : SLOT_TEXT[n.st]}</i></span><span class="nm">${who}の枠</span></a>`;
+  }
+  const p = P(n.id), size = n.id === S.focus ? 'f' : n.size;
+  return `<a class="card ${size}${n.alt ? ' alt' : ''}" href="#/p/${encodeURIComponent(n.id)}" data-id="${esc(n.id)}" style="left:${n.left}px;top:${n.top}px;width:${n.w}px">${ph(p, { tag: true })}<span class="nm">${esc(p.name)}</span><span class="yr">${n.alt ? '別の伝え' : esc(yrs(p))}</span></a>`;
+}
+function renderTree(animate) {
+  if (!S.focus) return;
+  const before = new Map();
+  if (animate) stage.querySelectorAll('.card[data-id]').forEach(el => before.set(el.dataset.id, el.getBoundingClientRect()));
+  const L = layout(S.focus), ns = [...L.nodes.values()];
+  const minX = Math.min(...ns.map(n => n.x - n.w / 2)), maxX = Math.max(...ns.map(n => n.x + n.w / 2));
+  const cw = vTree.clientWidth, ch = vTree.clientHeight;
+  const padX = Math.max(40, cw / 2 - 40), padY = 36;
+  const W = maxX - minX + padX * 2, H = Math.max(L.height + padY * 2, ch - 1);
+  const ox = padX - minX, oy = Math.max(padY, (H - L.height) / 2);
+  ns.forEach(n => { n.x += ox; n.y += oy; n.left = n.x - n.w / 2; n.top = n.y; });
+  stage.style.width = W + 'px'; stage.style.height = H + 'px';
+  stage.innerHTML = `<svg class="lines" width="${W}" height="${H}" aria-hidden="true">${lines(L)}</svg>` + ns.map(cardHTML).join('');
+  const f = L.nodes.get(S.focus);
+  vTree.scrollLeft = f.x - cw / 2;
+  vTree.scrollTop = Math.max(0, f.y + f.h / 2 - ch / 2);
+  S.rendered = true;
+  if (!animate || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  stage.querySelector('svg').animate([{ opacity: 0 }, { opacity: 1 }], { duration: 500, easing: 'ease-out' });
+  stage.querySelectorAll('.card').forEach(el => {
+    const o = before.get(el.dataset.id), r = el.getBoundingClientRect();
+    if (o) el.animate([{ transform: `translate(${o.left - r.left}px,${o.top - r.top}px) scale(${o.width / r.width})`, transformOrigin: '0 0' }, { transform: 'none', transformOrigin: '0 0' }], { duration: 450, easing: 'cubic-bezier(.2,.7,.2,1)' });
+    else el.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 420, easing: 'ease-out' });
+  });
+}
+stage.addEventListener('click', e => {
+  const m = e.target.closest('[data-more]');
+  if (m) {
+    if (m.dataset.go) { location.hash = '#/p/' + encodeURIComponent(m.dataset.go); return; }
+    const k = S.focus + ':' + m.dataset.more;
+    S.expanded.has(k) ? S.expanded.delete(k) : S.expanded.add(k);
+    renderTree(true); return;
+  }
+  const c = e.target.closest('.card[data-id]');
+  if (c && c.dataset.id === S.focus) { e.preventDefault(); sheet.classList.add('open'); }
+});
+
+/* ───────── 人物詳細 ───────── */
+const sheet = $('#sheet');
+const DISP_FIELD = { birth: '生年', death: '没年', identity: '人物', titles: '肩書', summary: '概要' };
+function relChip(q, label, l, owner) {
+  const r = owner?.rn?.[q.id];
+  const note = r?.note ? `・${esc(r.note)}` : '';
+  const src = r?.src?.length ? `・典拠：${r.src.map(esc).join('、')}` : '';
+  return `<a href="#/p/${encodeURIComponent(q.id)}" class="${l?.d ? 'd' : ''}">${ph(q)}<span>${esc(q.name)}<small>${esc(label)}${l?.d ? '（別の伝え）' : ''}${note}${src}</small></span></a>`;
+}
+function slotLine(p, key) {
+  const st = p.slot[key]; if (!st) return '';
+  const who = key === 'father' ? '父' : '母';
+  const ck = slotChecked(p, key), note = st !== 'unresearched' ? p.parentStatus?.[key]?.note : '';
+  const detail = st === 'unresearched' ? 'まだ調べ終えていません（暫定版）。' : st === 'none' ? '史料の上で親を持たない人物です。' : '史料を調べましたが、記されていません。';
+  return `<div class="slotline ${SLOT_CLS[st]}"><b>${who}：${SLOT_TEXT[st]}</b><span>${detail}</span>${ck.length ? `<small>調べた史料：${ck.map(esc).join('、')}</small>` : ''}${note ? `<small>${esc(note)}</small>` : ''}</div>`;
+}
+function renderSheet() {
+  const p = P(S.focus); if (!p) return;
+  document.title = `${p.name}｜日本史 大家系図図鑑`;
+  if (!p.full) {
+    const id = p.id;
+    ensureDetail([id]).then(() => { if (S.focus === id) renderSheet(); }).catch(err => {
+      console.error(err);
+      const b = sheet.querySelector('.sbody .loadmsg'); if (b) b.textContent = '詳しい情報を読み込めませんでした。通信状態を確認してください。';
+    });
+  }
+  const fam = [];
+  const grp = (title, chips, extra = '') => { if (chips.length || extra) fam.push(`<div class="relg"><h4>${title}</h4>${chips.length ? `<div class="rels">${chips.join('')}</div>` : ''}${extra}</div>`); };
+  const ups = parentsOf(p), downs = childrenOf(p);
+  const allUps = [...(p.up || [])];
+  grp('父母', bioParents(p).map(l => relChip(P(l.id), upLabel(P(l.id), l), l, p)), slotLine(p, 'father') + slotLine(p, 'mother'));
+  grp('別の伝えの親（主に採らない説）', altParents(p).map(l => relChip(P(l.id), upLabel(P(l.id), l), l, p)));
+  grp('養父母・猶父母', allUps.filter(l => l.kind === 'adoptive' || l.kind === 'yushi').map(l => relChip(P(l.id), upLabel(P(l.id), l), l, p)));
+  grp('系譜上の祖先', allUps.filter(l => l.kind === 'lineage').map(l => relChip(P(l.id), upLabel(P(l.id), l), l, p)));
+  const sps = spousesOf(p);
+  grp('配偶者', sps.map(l => relChip(P(l.id), l.kind === 'secondary' ? '配偶者（側室など）' : '配偶者', l, p)),
+    sps.length ? `<div class="sfam">実家を遡る：${sps.map(l => `<a href="#/a/${encodeURIComponent(l.id)}">${esc(P(l.id).name)}の父母へ</a>`).join('')}</div>` : '');
+  grp('兄弟姉妹', siblingsOf(p).map(s => relChip(P(s.id), siblingLabel(p, P(s.id), s), s, p)));
+  const allDowns = [...(p.down || [])].sort((a, b) => byBirth(P(a.id), P(b.id)));
+  grp('子', allDowns.filter(l => l.kind === 'biological').map(l => relChip(P(l.id), downLabel(l), l, p)));
+  grp('養子・猶子', allDowns.filter(l => l.kind === 'adoptive' || l.kind === 'yushi').map(l => relChip(P(l.id), downLabel(l), l, p)));
+  grp('系譜上の子孫', allDowns.filter(l => l.kind === 'lineage').map(l => relChip(P(l.id), downLabel(l), l, p)));
+  void ups; void downs;
+
+  const badge = `<span class="badge ${p.historicity === 'historical' ? 'hist' : 'leg'}">${HIST[p.historicity]}</span>`;
+  const aliases = (p.aliases || []).map(a => `${esc(a.name)}（${esc(a.type)}）`).join('、');
+  const dispLabel = f => (f.startsWith('relation:') ? `${esc(P(f.slice(9))?.name || f.slice(9))}との関係` : DISP_FIELD[f] || esc(f));
+  sheet.innerHTML = `
+  <button class="grab" type="button" aria-label="詳細を開閉"><i></i></button>
+  <div class="peek">
+    ${ph(p)}
+    <div><h2>${esc(p.name)}</h2><div class="kana">${esc(p.kana)}</div><div class="yrs">${esc(yrs(p))}　${esc(kyonen(p))}</div></div>
+    <button class="more" type="button" data-open>詳しく</button>
+  </div>
+  <div class="sbody">
+    ${DB.source === 'sample' ? '<div class="samplebar">試作データを表示しています。本番の人物データではありません。</div>' : ''}
+    ${p.full ? '' : '<p class="loadmsg">詳しい情報を読み込み中…</p>'}
+    <div class="hero">${ph(p, { big: true })}</div>
+    <div class="badges">${badge}${(p.titles || []).map(t => `<span class="badge">${esc(t)}</span>`).join('')}</div>
+    <dl class="facts">
+      <dt>生没年</dt><dd>${esc(p.birth?.year != null ? yr(p.birth) : '不詳')}${p.birth?.text ? `（${esc(p.birth.text)}）` : ''} 〜 ${esc(p.death?.year != null ? yr(p.death) : '不詳')}${p.death?.text ? `（${esc(p.death.text)}）` : ''}<br>${esc(kyonen(p))}</dd>
+      <dt>時代</dt><dd>${(p.era || []).map(esc).join('・')}</dd>
+      <dt>氏・家</dt><dd>${esc(p.clan)}${p.houses?.length ? `（${p.houses.map(esc).join('・')}）` : ''}</dd>
+      ${aliases ? `<dt>別名</dt><dd>${aliases}</dd>` : ''}
+      ${p.kamonName ? `<dt>家紋</dt><dd class="kamon">${p.kamon ? `<i style="-webkit-mask-image:url(kamon/${esc(p.kamon)}.svg);mask-image:url(kamon/${esc(p.kamon)}.svg)" aria-hidden="true"></i>` : ''}${esc(p.kamonName)}</dd>` : ''}
+    </dl>
+    ${p.full ? `<section class="blk"><h3>概要</h3><p>${esc(p.summary)}</p></section>` : ''}
+    ${p.ranks?.length ? `<section class="blk"><h3>官位の変遷</h3><ol class="tl">${p.ranks.map(r => `<li><b>${r.year ?? '—'}</b><span>${esc(r.text)}</span></li>`).join('')}</ol></section>` : ''}
+    ${p.timeline?.length ? `<section class="blk"><h3>年表</h3><ol class="tl">${p.timeline.map(t => `<li><b>${t.year ?? '—'}</b><span>${esc(t.text)}</span></li>`).join('')}</ol></section>` : ''}
+    ${fam.length ? `<section class="blk"><h3>家族・系譜</h3>${fam.join('')}</section>` : ''}
+    ${p.disputes?.length ? `<section class="blk"><h3>異説</h3>${p.disputes.map(d => `<p class="disp"><b>${dispLabel(d.field)}：</b>${esc(d.text)}${d.sources?.length ? `（${d.sources.map(s => `『${esc(s)}』`).join('')}）` : ''}</p>`).join('')}</section>` : ''}
+    ${p.full ? `<section class="blk"><h3>出典</h3><ul class="src">${(p.sources || []).map(s => `<li>${esc(s.title)}${s.note ? ` <small>— ${esc(s.note)}</small>` : ''}</li>`).join('')}</ul></section>` : ''}
+    <div class="btnrow"><a class="btn" href="#/a/${encodeURIComponent(p.id)}">父母の双方を遡る</a><a class="btn" href="#/path/${encodeURIComponent(p.id)}">この人物からつながりを辿る</a></div>
+    <p class="note">${p.img ? 'イラストは時代考証にもとづく想像図です。' : 'この人物のイラストは制作中です。仮のシルエットを表示しています。'}</p>
+  </div>`;
+  sheet.querySelector('.sbody').scrollTop = 0;
+}
+sheet.addEventListener('click', e => {
+  if (e.target.closest('.rels a')) return; // リンク先へ移動（シートは開いたまま）
+  if (e.target.closest('.grab')) { sheet.classList.toggle('open'); return; }
+  if (e.target.closest('[data-open]') || e.target.closest('.peek')) sheet.classList.add('open');
+});
+
+/* ───────── 図鑑 ───────── */
+const vZukan = $('#v-zukan');
+function renderZukan() {
+  const eraOf = p => (p.era || [])[0] || '不明';
+  const eras = ERAS.filter(e => DB.list.some(p => (p.era || []).includes(e)));
+  const clanCount = new Map();
+  DB.list.forEach(p => clanCount.set(p.clan, (clanCount.get(p.clan) || 0) + 1));
+  const clans = [...clanCount].sort((a, b) => b[1] - a[1]).map(c => c[0]);
+  let list = S.q ? search(S.q, 9999) : [...DB.list];
+  if (S.zEra !== 'all') list = list.filter(p => (p.era || []).includes(S.zEra));
+  if (S.zClan !== 'all') list = list.filter(p => p.clan === S.zClan);
+  const card = p => `<a class="card n" href="#/p/${encodeURIComponent(p.id)}">${ph(p, { tag: true })}<span class="nm">${esc(p.name)}</span><span class="yr">${esc(yrs(p))}</span></a>`;
+  // 数千人を一度に描くと重いので、S.zLimit 人ずつ表示する（軽量化、T044）
+  let body = '';
+  const sorted = S.zSort === 'kana' ? [...list].sort((a, b) => a.kana.localeCompare(b.kana, 'ja')) : [...list].sort(byBirth);
+  const shown = sorted.slice(0, S.zLimit);
+  if (!list.length) body = '<p class="empty">該当する人物がいません。</p>';
+  else if (S.zSort === 'kana') body = shown.map(card).join('');
+  else {
+    const by = new Map();
+    shown.forEach(p => { const e = eraOf(p); if (!by.has(e)) by.set(e, []); by.get(e).push(p); });
+    body = [...ERAS, '不明'].filter(e => by.has(e)).map(e => `<h3>${e}</h3>${by.get(e).map(card).join('')}`).join('');
+  }
+  if (sorted.length > shown.length) body += `<button type="button" class="btn zmore" data-zmore>さらに表示（残り${sorted.length - shown.length}人）</button>`;
+  vZukan.innerHTML = `
+  <div class="chips" role="group" aria-label="時代で絞り込む">${['all', ...eras].map(e => `<button type="button" data-era="${e}" aria-pressed="${S.zEra === e}">${e === 'all' ? 'すべての時代' : e}</button>`).join('')}</div>
+  <div class="zbar">
+    <select id="zclan" aria-label="氏・家で絞り込む"><option value="all">すべての氏・家</option>${clans.map(c => `<option ${S.zClan === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
+    <select id="zsort" aria-label="並べ替え"><option value="era" ${S.zSort === 'era' ? 'selected' : ''}>時代順</option><option value="kana" ${S.zSort === 'kana' ? 'selected' : ''}>五十音順</option></select>
+    <span class="count">${list.length}人${S.q ? `（「${esc(S.q)}」で検索中）` : ''}</span>
+  </div>
+  <div class="grid">${body}</div>`;
+}
+vZukan.addEventListener('click', e => {
+  if (e.target.closest('[data-zmore]')) { S.zLimit += 480; const top = vZukan.scrollTop; renderZukan(); vZukan.scrollTop = top; return; }
+  const b = e.target.closest('[data-era]'); if (b) { S.zEra = b.dataset.era; S.zLimit = 240; renderZukan(); }
+});
+vZukan.addEventListener('change', e => {
+  if (e.target.id === 'zclan') S.zClan = e.target.value;
+  if (e.target.id === 'zsort') S.zSort = e.target.value;
+  S.zLimit = 240;
+  renderZukan();
+});
+
+/* ───────── 祖先を遡る（企画書 §4.1 の6） ─────────
+ * 本人から右へ、父方・母方の両方を並べる。カードをタップすると、その人の父母を1代ずつ開く。
+ * うまらない父母の枠は「記録なし」「親を持たない」「調査中」に分けて表示する。 */
+const vAnc = $('#v-anc');
+const ancKey = (parentKey, id) => (parentKey ? parentKey + '/' : '') + id;
+function ancWalk(p, key, out) { // 開いている範囲の人物を集める（詳細の読み込みに使う）
+  out.add(p.id);
+  if (!S.ancOpen.has(key)) return;
+  for (const l of p.up || []) ancWalk(P(l.id), ancKey(key, l.id), out);
+}
+function ancCard(p, key, label, opts = {}) {
+  const open = S.ancOpen.has(key), canOpen = (p.up || []).length > 0 || p.slot.father || p.slot.mother;
+  const leg = p.historicity === 'legendary';
+  return `<div class="acard${leg ? ' leg' : ''}${opts.alt ? ' alt' : ''}${key === S.anc ? ' root' : ''}">
+    <button type="button" class="tg" data-k="${esc(key)}" ${canOpen ? `aria-expanded="${open}"` : 'disabled'} aria-label="${esc(p.name)}の父母を${open ? '閉じる' : '開く'}">
+      ${ph(p)}<span class="tx"><small>${canOpen ? `<span class="chev" aria-hidden="true">${open ? '−' : '＋'}</span>` : ''}${esc(label)}${leg ? '<em>伝承</em>' : p.historicity === 'disputed' ? '<em>議論あり</em>' : ''}</small><b>${esc(p.name)}</b><i>${esc(yrs(p))}</i>${opts.src ? `<i class="sr">典拠：${esc(opts.src)}</i>` : ''}</span>
+    </button>
+    <a class="go" href="#/p/${encodeURIComponent(p.id)}" aria-label="${esc(p.name)}を家系図で見る">図</a>
+  </div>`;
+}
+function ancSlot(p, key) {
+  const st = p.slot[key] || 'unresearched', who = key === 'father' ? '父' : '母';
+  const ck = slotChecked(p, key);
+  return `<div class="aslot ${SLOT_CLS[st]}"><b>${who}</b><span>${SLOT_TEXT[st]}</span>${st === 'unrecorded' && ck.length ? `<small>調べた史料：${ck.map(esc).join('、')}</small>` : st === 'unresearched' ? '<small>まだ調べ終えていない枠です</small>' : ''}</div>`;
+}
+function ancNode(p, key, label, opts = {}) {
+  const open = S.ancOpen.has(key);
+  let kids = '';
+  if (open) {
+    const sp = slotParents(p), parts = [];
+    for (const k of ['father', 'mother']) {
+      const l = sp[k];
+      parts.push(l ? ancNode(P(l.id), ancKey(key, l.id), upLabel(P(l.id), l), { src: srcText(p, l.id) }) : ancSlot(p, k));
+    }
+    for (const l of p.up || []) if (l.kind !== 'biological') parts.push(ancNode(P(l.id), ancKey(key, l.id), upLabel(P(l.id), l), { kind: l.kind }));
+    const alts = altParents(p);
+    if (alts.length) parts.push(`<div class="alt-g"><div class="alt-h">別の伝え（主に採らない説）</div>${alts.map(l => ancNode(P(l.id), ancKey(key, l.id), upLabel(P(l.id), l), { alt: true, src: srcText(p, l.id) })).join('')}</div>`);
+    kids = `<div class="ap">${parts.join('')}</div>`;
+  }
+  return `<div class="an${p.historicity === 'legendary' ? ' leg' : ''}${opts.kind ? ' k-' + opts.kind : ''}${opts.alt ? ' alt' : ''}"><div class="ac">${ancCard(p, key, label, opts)}</div>${kids}</div>`;
+}
+let ancSeq = 0;
+async function renderAnc() {
+  const root = P(S.anc); if (!root) return;
+  const seq = ++ancSeq, ids = new Set();
+  ancWalk(root, root.id, ids);
+  vAnc.setAttribute('aria-busy', 'true');
+  try { await ensureDetail([...ids]); } catch (e) { console.error(e); }
+  if (seq !== ancSeq) return;
+  vAnc.removeAttribute('aria-busy');
+  const sps = spousesOf(root);
+  vAnc.innerHTML = `<div class="anc-head">
+    <h2>${esc(root.name)}の祖先を遡る</h2>
+    <p class="lead">父方・母方の両方を並べています。人物をタップすると、その人の父母を1代ずつ開きます。「図」で家系図に移ります。</p>
+    <div class="anc-tools"><button type="button" data-act="open1">もう1代開く</button><button type="button" data-act="close">たたむ</button></div>
+    ${sps.length ? `<div class="sfam">配偶者の実家を遡る：${sps.map(l => `<a href="#/a/${encodeURIComponent(l.id)}">${esc(P(l.id).name)}</a>`).join('')}</div>` : ''}
+    <div class="akey"><span class="aslot st-r"><span>記録なし</span></span>史料を調べたが記されない　<span class="aslot st-n"><span>親を持たない</span></span>史料上、親がない　<span class="aslot st-u"><span>調査中</span></span>まだ調べ終えていない　<span class="akleg">伝承</span>伝承の人物</div>
+  </div>
+  <div class="ped">${ancNode(root, root.id, '本人')}</div>`;
+}
+vAnc.addEventListener('click', e => {
+  const t = e.target.closest('.tg[data-k]');
+  if (t && !t.disabled) { const k = t.dataset.k; S.ancOpen.has(k) ? S.ancOpen.delete(k) : S.ancOpen.add(k); renderAnc(); return; }
+  const a = e.target.closest('[data-act]');
+  if (!a) return;
+  if (a.dataset.act === 'close') { S.ancOpen = new Set([S.anc]); renderAnc(); return; }
+  // 開いている端の人物を、さらに1代開く
+  const add = [], walk = (p, key) => {
+    if (!S.ancOpen.has(key)) { if ((p.up || []).length) add.push(key); return; }
+    for (const l of p.up || []) walk(P(l.id), ancKey(key, l.id));
+  };
+  walk(P(S.anc), S.anc);
+  add.forEach(k => S.ancOpen.add(k));
+  renderAnc();
+});
+
+/* ───────── つながりを辿る ───────── */
+const vPath = $('#v-path');
+function neighbors(id) {
+  const p = P(id), out = [];
+  for (const l of p.up || []) out.push([l.id, upLabel(P(l.id), l), l.kind === 'lineage']);
+  for (const l of p.down || []) out.push([l.id, downLabel(l), l.kind === 'lineage']);
+  for (const l of p.spouses || []) out.push([l.id, '配偶者', false]);
+  for (const s of siblingsOf(p)) out.push([s.id, siblingLabel(p, P(s.id), s), false]);
+  return out;
+}
+function findPath(a, b) {
+  if (!a || !b) return null;
+  const prev = new Map([[a, null]]), q = [a];
+  for (let i = 0; i < q.length; i++) {
+    const c = q[i]; if (c === b) break;
+    for (const [n, label, lin] of neighbors(c)) if (!prev.has(n)) { prev.set(n, [c, label, lin]); q.push(n); }
+  }
+  if (!prev.has(b)) return null;
+  const path = []; let c = b;
+  while (c) { const pv = prev.get(c); path.unshift({ id: c, label: pv?.[1], lin: pv?.[2] }); c = pv ? pv[0] : null; }
+  return path;
+}
+function renderPath() {
+  const who = (id, slot) => {
+    const p = id && P(id);
+    return `<button class="who" type="button" data-pick="${slot}">${p ? ph(p) : ''}<span>${p ? esc(p.name) : '人物を選ぶ'}<small>${slot === 'A' ? 'ここから' : 'ここまで'}</small></span></button>`;
+  };
+  const path = findPath(S.pathA, S.pathB);
+  let chain = '';
+  if (S.pathA && S.pathB) {
+    chain = path ? `<div class="sum">${path.length - 1 < 10 ? `${path.length - 1}つ` : path.length - 1}の関係でつながっています</div>` + path.map((s, i) => {
+      const p = P(s.id);
+      return `${i ? `<div class="rel${s.lin ? ' lineage' : ''}">${esc(P(path[i - 1].id).name)}の${esc(s.label)}</div>` : ''}<a class="step" href="#/p/${encodeURIComponent(s.id)}">${ph(p)}<span><b>${esc(p.name)}</b><small>${esc(yrs(p))}${p.titles?.[0] ? '・' + esc(p.titles[0]) : ''}</small></span></a>`;
+    }).join('') : '<p class="empty">つながりが見つかりませんでした。</p>';
+  }
+  vPath.innerHTML = `<h2>つながりを辿る</h2>
+  <p class="lead">2人を選ぶと、家系図の上で2人をつなぐ最短の道すじを表示します。親子・婚姻・兄弟姉妹・系譜の線をたどります。</p>
+  <div class="pick">${who(S.pathA, 'A')}<span class="arrow">→</span>${who(S.pathB, 'B')}</div>
+  <div class="chain">${chain}</div>`;
+}
+vPath.addEventListener('click', e => { const b = e.target.closest('[data-pick]'); if (b) openPicker(b.dataset.pick); });
+
+/* 人物選択ダイアログ */
+const picker = $('#picker'), pq = $('#pq'), plist = $('#plist');
+let pickSlot = null;
+function openPicker(slot) {
+  pickSlot = slot; pq.value = ''; picker.hidden = false; fillPicker(); setTimeout(() => pq.focus(), 30);
+}
+function fillPicker() {
+  const list = pq.value.trim() ? search(pq.value, 40) : [...DB.list].sort(byBirth).slice(0, 60);
+  plist.innerHTML = list.length ? list.map((p, i) => srow(p, i, -1)).join('') : '<p class="empty">該当する人物がいません。</p>';
+}
+pq.addEventListener('input', fillPicker);
+plist.addEventListener('click', e => {
+  const r = e.target.closest('[data-id]'); if (!r) return;
+  if (pickSlot === 'A') S.pathA = r.dataset.id; else S.pathB = r.dataset.id;
+  picker.hidden = true;
+  location.hash = `#/path/${encodeURIComponent(S.pathA || '')}/${encodeURIComponent(S.pathB || '')}`;
+});
+$('#pclose').addEventListener('click', () => { picker.hidden = true; });
+picker.addEventListener('click', e => { if (e.target === picker) picker.hidden = true; });
+
+/* ───────── ヘッダーの検索 ───────── */
+const q = $('#q'), sug = $('#suggest');
+let sel = 0, hits = [];
+function fillSuggest() {
+  hits = search(q.value, 8);
+  sel = 0;
+  sug.innerHTML = hits.map((p, i) => srow(p, i, sel)).join('');
+  sug.classList.toggle('on', hits.length > 0 && document.activeElement === q);
+}
+function goPerson(id) { q.value = ''; S.q = ''; sug.classList.remove('on'); q.blur(); location.hash = '#/p/' + encodeURIComponent(id); }
+q.addEventListener('input', () => {
+  fillSuggest();
+  if (S.view === 'zukan') { S.q = q.value.trim(); renderZukan(); }
+});
+q.addEventListener('focus', fillSuggest);
+q.addEventListener('blur', () => setTimeout(() => sug.classList.remove('on'), 150));
+q.addEventListener('keydown', e => {
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault(); if (!hits.length) return;
+    sel = (sel + (e.key === 'ArrowDown' ? 1 : hits.length - 1)) % hits.length;
+    sug.querySelectorAll('.srow').forEach((r, i) => r.setAttribute('aria-selected', i === sel));
+  } else if (e.key === 'Enter') {
+    e.preventDefault();
+    if (hits[sel]) goPerson(hits[sel].id);
+  } else if (e.key === 'Escape') { sug.classList.remove('on'); q.blur(); }
+});
+sug.addEventListener('mousedown', e => e.preventDefault());
+sug.addEventListener('click', e => { const r = e.target.closest('[data-id]'); if (r) goPerson(r.dataset.id); });
+
+/* ───────── 画面の切り替えと URL ───────── */
+const VIEWS = [
+  ['tree', '家系図', '<path d="M12 5v4M6 13V11h12v2M12 9v4"/><rect x="9" y="1.5" width="6" height="4" rx="1"/><rect x="3" y="13" width="6" height="6" rx="1"/><rect x="15" y="13" width="6" height="6" rx="1"/><rect x="9.5" y="13" width="5" height="6" rx="1"/>'],
+  ['anc', '遡る', '<path d="M5 20V14h7M12 14V8h7M12 14v6M19 8V3M19 8v5"/><circle cx="5" cy="20" r="1.6"/>'],
+  ['zukan', '図鑑', '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>'],
+  ['path', 'つながり', '<circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M7.5 6H14a3 3 0 010 6H10a3 3 0 000 6h6.5"/>'],
+];
+const hrefOf = v => (v === 'tree' ? `#/p/${encodeURIComponent(S.focus || '')}` : v === 'anc' ? `#/a/${encodeURIComponent(S.anc || S.focus || '')}` : v === 'zukan' ? '#/zukan' : `#/path/${encodeURIComponent(S.pathA || '')}/${encodeURIComponent(S.pathB || '')}`);
+function renderNav() {
+  $('#botnav').innerHTML = VIEWS.map(([v, l, i]) => `<a href="${hrefOf(v)}" data-v="${v}" ${S.view === v ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${i}</svg>${l}</a>`).join('');
+  $('#topnav').innerHTML = VIEWS.map(([v, l]) => `<a href="${hrefOf(v)}" data-v="${v}" ${S.view === v ? 'aria-current="page"' : ''}>${l}</a>`).join('');
+}
+function show(v) {
+  const was = S.view; S.view = v;
+  for (const [k] of VIEWS) $('#v-' + k).classList.toggle('on', k === v);
+  $('#legend').hidden = v !== 'tree';
+  sheet.hidden = v !== 'tree' && innerWidth < 900;
+  if (v !== 'zukan' && S.q) { S.q = ''; }
+  renderNav();
+  return was !== v;
+}
+function route() {
+  const parts = location.hash.replace(/^#\/?/, '').split('/').map(s => { try { return decodeURIComponent(s); } catch { return s; } });
+  if (parts[0] === 'zukan') { show('zukan'); renderZukan(); vZukan.scrollTop = 0; return; }
+  if (parts[0] === 'path') {
+    S.pathA = P(parts[1]) ? parts[1] : S.pathA || S.focus;
+    S.pathB = P(parts[2]) ? parts[2] : S.pathB;
+    show('path'); renderPath(); return;
+  }
+  if (parts[0] === 'a') {
+    const id = P(parts[1]) ? parts[1] : S.anc || S.focus || DEFAULT_FOCUS.find(P) || DB.list[0].id;
+    if (id !== S.anc) { // 本人と父母を開いた状態（祖父母まで見える）から始める
+      S.anc = id;
+      S.ancOpen = new Set([id, ...bioParents(P(id)).map(l => ancKey(id, l.id))]);
+      vAnc.scrollTop = 0; vAnc.scrollLeft = 0;
+    }
+    show('anc'); renderAnc();
+    if (S.focus !== id) { S.focus = id; S.rendered = false; renderSheet(); }
+    return;
+  }
+  const id = parts[0] === 'p' && P(parts[1]) ? parts[1] : S.focus || DEFAULT_FOCUS.find(P) || DB.list[0].id;
+  const changed = id !== S.focus || !S.rendered;
+  S.focus = id;
+  const viewChanged = show('tree');
+  renderTree(changed && S.rendered && !viewChanged);
+  if (changed || !sheet.innerHTML) renderSheet();
+}
+
+/* ───────── 起動 ───────── */
+$('#legend .lgt').addEventListener('click', e => {
+  const lg = $('#legend'); lg.classList.toggle('mini');
+  e.currentTarget.setAttribute('aria-expanded', !lg.classList.contains('mini'));
+});
+let rt;
+addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => { if (S.view === 'tree') renderTree(false); sheet.hidden = S.view !== 'tree' && innerWidth < 900; }, 120); });
+addEventListener('hashchange', route);
+
+/* データ：最初に索引（index.json）だけを読み、詳細は表示する人物の分だけ data/p/{n}.json から読む（企画書 §4.1 の7） */
+const KINDS = { b: 'biological', a: 'adoptive', y: 'yushi', l: 'lineage' };
+const HCODE = { h: 'historical', l: 'legendary', d: 'disputed' };
+const SLOT = { r: 'unrecorded', n: 'none', u: 'unresearched' };
+const shardOf = id => { let h = 0x811c9dc5; for (let i = 0; i < id.length; i++) { h ^= id.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return h % DB.shards; };
+function loadIndex(j) {
+  DB.source = j.source; DB.shards = j.shards; DB.stats = j.stats; DB.provisional = !!j.provisional;
+  const yv = v => (v ? { year: v[0], approx: !!v[1] } : null);
+  const list = j.people.map(e => ({
+    id: e.i, name: e.n, kana: e.k, gender: e.g === 'm' ? 'male' : e.g === 'f' ? 'female' : 'unknown',
+    historicity: HCODE[e.h] || 'historical', era: e.e || [], clan: e.c || '', birth: yv(e.b), death: yv(e.d),
+    titles: e.t ? [e.t] : [], img: e.m ? 1 : 0, aliases: (e.a || []).map(name => ({ name })),
+    slot: { father: SLOT[e.p?.[0]] || null, mother: SLOT[e.p?.[1]] || null }, _e: e,
+  }));
+  const rel = a => { const o = { id: list[a[0]].id, kind: KINDS[a[1]] || a[1] }; if (a[2]) o.d = 1; if (a[3] != null) o.gen = a[3]; return o; };
+  for (const p of list) {
+    const e = p._e; delete p._e;
+    p.up = (e.u || []).map(rel); p.down = (e.w || []).map(rel);
+    p.spouses = (e.s || []).map(a => { const o = { id: list[a[0]].id, kind: a[1] }; if (a[2]) o.d = 1; if (a[3] != null) o.order = a[3]; return o; });
+    p.siblings = (e.x || []).map(a => ({ id: list[a[0]].id, kind: a[1], ...(a[2] ? { d: 1 } : {}) }));
+    DB.people.set(p.id, p);
+  }
+  DB.list = list;
+}
+/* 暫定版の表示：未調査の父母の枠が残るあいだは、画面の上に暫定版と出す（企画書 §7、T044） */
+function renderProvisional() {
+  const bar = $('#provis'), u = DB.stats?.slots?.u || 0;
+  if (!DB.provisional && !u) { bar.hidden = true; document.body.classList.remove('has-provis'); return; }
+  const n = v => Number(v || 0).toLocaleString('ja-JP');
+  bar.innerHTML = `<button type="button" aria-expanded="false"><b>暫定版</b><span>調査中の父母の枠 ${n(u)} 件</span><i>説明</i></button>
+  <div class="pv-body"><p>この図鑑は調査の途中で公開している暫定版です。${n(DB.stats.people)}人を収録しています。父母の枠は次の3つに分けて表示しています。</p>
+  <ul><li><span class="aslot st-u"><span>調査中</span></span>まだ調べ終えていない枠（${n(u)}件）。今後の調査で親がわかることがあります。</li>
+  <li><span class="aslot st-r"><span>記録なし</span></span>史料を調べたが、親が記されていない枠（${n(DB.stats.slots.r)}件）。調べた史料を表示します。</li>
+  <li><span class="aslot st-n"><span>親を持たない</span></span>神話などで、史料の上で親を持たない人物（${n(DB.stats.slots.n)}件）。</li></ul>
+  <p>未調査の枠がなくなった時点で完成版とします。</p></div>`;
+  bar.hidden = false; document.body.classList.add('has-provis');
+}
+$('#provis').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  const open = $('#provis').classList.toggle('open'); b.setAttribute('aria-expanded', open);
+});
+const shardReq = new Map();
+function ensureDetail(ids) {
+  const need = [...new Set(ids.filter(id => P(id) && !P(id).full).map(shardOf))];
+  return Promise.all(need.map(n => {
+    if (!shardReq.has(n)) shardReq.set(n, fetch(`data/p/${n}.json`).then(r => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(j => {
+      for (const [id, o] of Object.entries(j.people)) { const p = P(id); if (p) { Object.assign(p, o); p.full = true; } }
+    }).catch(err => { shardReq.delete(n); throw err; }));
+    return shardReq.get(n);
+  }));
+}
+
+async function start() {
+  try {
+    const r = await fetch('data/index.json', { cache: 'no-cache' });
+    if (!r.ok) throw new Error(r.status);
+    loadIndex(await r.json());
+    indexPeople();
+    renderProvisional();
+    $('#loading').hidden = true;
+    route();
+  } catch (e) {
+    $('#loading').textContent = 'データを読み込めませんでした。通信状態を確認して、再読み込みしてください。';
+    console.error(e);
+  }
+}
+start();
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+  addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(err => console.warn('SW', err)));
+}
+})();
