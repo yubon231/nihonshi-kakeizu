@@ -327,7 +327,7 @@ function setZoom(nz, px, py) {
     }
   }
   c = c || toContent(px, py);
-  S.zoom = nz; sizeStage(); scrollToContent(c, px, py); S.keep = keepView();
+  S.zoom = nz; sizeStage(); scrollToContent(c, px, py); S.keep = keepView(); queuePaint();
 }
 function updZoomUI() {
   const zb = $('#zoombar'); if (!zb) return;
@@ -335,8 +335,172 @@ function updZoomUI() {
   zb.querySelector('[data-z="-"]').disabled = S.zoom <= ZMIN + 1e-6;
   zb.querySelector('[data-z="+"]').disabled = S.zoom >= ZMAX - 1e-6;
 }
+/* 直系表示。上向きと下向きを別々に探索し、祖先から他の子に降りない。 */
+const directBar = document.createElement('div');
+directBar.className = 'directbar';
+directBar.hidden = true;
+directBar.innerHTML = `
+  <button type="button" id="direct-toggle" aria-pressed="false">直系のみ</button>
+  <button type="button" id="direct-home" title="中心人物へ戻る"></button>
+  <button type="button" id="direct-options" aria-expanded="false" aria-controls="direct-panel">表示設定 ▾</button>
+  <div hidden id="direct-panel">
+    <strong>直系の範囲</strong>
+    <label><input type="checkbox" checked data-opt="adopt"> 養親・養子を含める</label>
+    <label><input type="checkbox" data-opt="extra"> 猶親・系譜も辿る</label>
+    <label><input type="checkbox" data-opt="alt"> 異説の親子関係も表示</label>
+    <label><input type="checkbox" data-opt="slots"> 父母の空き枠を表示</label>
+    <label><input type="checkbox" data-opt="short"> 前後6世代に絞る</label>
+    <p>上に父母双方の祖先、下に子孫を表示。世代は最短経路で数え、系譜の中略は1段とします。</p>
+    <button type="button" class="btn" id="direct-done">閉じる</button>
+  </div>`;
+$('#main').appendChild(directBar);
+const options = { adopt:true, extra:false, alt:false, slots:false, short:false };
+const toggle = $('#direct-toggle'), home = $('#direct-home'), settings = $('#direct-options'), panel = $('#direct-panel');
+const detailId = () => S.direct && S.view === 'tree' && S.inspect || S.focus;
+function menu(open) {
+  panel.hidden = !open;
+  settings.setAttribute('aria-expanded', String(open));
+}
+function directUI() {
+  directBar.hidden = S.view !== 'tree';
+  directBar.classList.toggle('active', !!S.direct);
+  vTree.classList.toggle('direct', !!S.direct);
+  toggle.textContent = S.direct ? '通常に戻る' : '直系のみ';
+  toggle.setAttribute('aria-pressed', String(!!S.direct));
+  home.hidden = settings.hidden = !S.direct;
+  menu(false);
+}
+toggle.onclick = () => { location.hash = (S.direct ? '#/p/' : '#/l/') + encodeURIComponent(S.focus); };
+settings.onclick = () => menu(panel.hidden);
+$('#direct-done').onclick = () => { menu(false); settings.focus(); };
+document.addEventListener('pointerdown', e => { if (!directBar.contains(e.target)) menu(false); });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !panel.hidden) { menu(false); settings.focus(); e.stopImmediatePropagation(); }
+});
+panel.onchange = e => {
+  options[e.target.dataset.opt] = e.target.checked;
+  renderTree(false);
+};
+let graph, painted = new Map(), drawFrame;
+const allowLink = l => (!l.d || options.alt) && (l.kind === 'biological' ||
+  (l.kind === 'adoptive' ? options.adopt : options.extra));
+function directLayout(fid) {
+  const key = fid + JSON.stringify(options);
+  if (graph?.key === key) return graph;
+  const root = { id:fid, row:0, x:0, size:'f', ...SZ.f };
+  const byId = new Map([[fid,root]]), rows = [[root]], totals = [];
+  for (const sign of [-1,1]) {
+    const dir = sign < 0 ? 'up' : 'down';
+    let level = [root], count = 0;
+    for (let depth=1;level.length && (!options.short || depth<=6);depth++) {
+      const next = [];
+      for (const from of level) {
+        if (from.ref || from.slot) continue;
+        const p = P(from.id);
+        const links = p[dir].filter(allowLink).sort((a,b) => (a.d||0)-(b.d||0) ||
+          PR[a.kind]-PR[b.kind] || (sign>0 ? byBirth(P(a.id),P(b.id)) : 0));
+        if (options.slots && sign < 0) for (const slot of ['father','mother']) {
+          if (p.slot[slot]) links.push({slot,st:p.slot[slot],kind:'biological'});
+        }
+        for (const link of links) {
+          const ref = byId.has(link.id);
+          const n = { id:link.id, row:sign*depth, from, link, ref, slot:link.slot, st:link.st,
+            size:'n', ...SZ.n, h:ref?54:link.slot?114:142 };
+          if (!ref && !link.slot) { byId.set(n.id,n); count++; }
+          next.push(n);
+        }
+      }
+      if (!next.length) break;
+      // 同じ親から伸びるカードを隣り合わせにし、行の中心のずれを抑える。
+      next.forEach((n,i) => { n.x = (i-(next.length-1)/2)*112; });
+      sign<0 ? rows.unshift(next) : rows.push(next);
+      level = next;
+    }
+    totals.push(count);
+  }
+  let y=0, half=0, index=0;
+  for (const row of rows) {
+    const h=Math.max(...row.map(n=>n.h));
+    for (const n of row) {
+      n.y=y+(h-n.h)/2; n.key=String(index++);
+      half=Math.max(half,Math.abs(n.x)+n.w/2);
+    }
+    y+=h+54;
+  }
+  return {key,rows,byId,root,totals,half,height:y-54};
+}
+function directCard(n) {
+  const p=P(n.id);
+  if(n.ref) return `<button class="refcard" type="button" data-ref="${esc(n.id)}"><span>${esc(p.name)}</span><small>${n.link.d?'異説・':''}既出 →</small></button>`;
+  if(n.slot) return `<a class="emptyslot" href="#/a/${encodeURIComponent(n.from.id)}">${n.slot==='father'?'父':'母'}<small>${SLOT_TEXT[n.st]}</small></a>`;
+  const flags=[];
+  if(n.link?.d) flags.push('異説');
+  if(n.link?.kind==='lineage') flags.push(n.link.gen ? n.link.gen+'代' : '系譜');
+  if(!options.extra && p.up.some(l=>l.kind==='yushi')) flags.push('猶親あり');
+  if(!options.alt && p.up.some(l=>l.d)) flags.push('異説あり');
+  return cardHTML(n).replace('href="#/p/', 'href="#/l/').replace('</a>',(flags.length?'<small class="relflag">'+flags.join('・')+'</small>':'')+'</a>');
+}
+function paintDirect() {
+  if (!S.direct || S.view!=='tree' || !graph || !stage.querySelector('.directnodes')) return;
+  const layer=stage.querySelector('.directnodes'), z=S.zoom;
+  const {x,y}=toContent(-180,-200), right=x+(vTree.clientWidth+360)/z, bottom=y+(vTree.clientHeight+400)/z;
+  const visible=new Set(), labels=[];
+  for (const row of graph.rows) {
+    const first=row[0], cy=first.top+first.h/2;
+    if(cy<y-100 || cy>bottom+100) continue;
+    const d=first.row;
+    labels.push(`<span style="top:${Z.oy+cy*z}px;left:${vTree.scrollLeft+3}px">${d===0?'本人':d<0?-d+'代前':d===1?'子':d===2?'孫':d+'代後'}</span>`);
+    for(const n of row) {
+      if(n.cx<x-60 || n.cx>right+60) continue;
+      visible.add(n.key);
+      if(painted.has(n.key)) continue;
+      layer.insertAdjacentHTML('beforeend',directCard(n));
+      const el=layer.lastElementChild;
+      el.style.left=n.left+'px'; el.style.top=n.top+'px'; el.style.width=n.w+'px';
+      painted.set(n.key,el);
+    }
+  }
+  for(const [key,el] of painted) if(!visible.has(key) && el!==document.activeElement) {el.remove();painted.delete(key);}
+  stage.lastElementChild.innerHTML=labels.join('');
+}
+function queuePaint(){
+  if(!S.direct || drawFrame) return;
+  drawFrame=setTimeout(()=>{drawFrame=0;paintDirect();},16);
+}
+vTree.addEventListener('scroll',queuePaint,{passive:true});
+function jumpTo(id) {
+  const n=graph.byId.get(id);
+  if(!n) return;
+  scrollToContent({x:n.cx,y:n.top+n.h/2},vTree.clientWidth/2,vTree.clientHeight/2);
+  S.keep=keepView(); paintDirect();
+  const card=painted.get(n.key);
+  if(card){ card.focus({preventScroll:true}); card.classList.add('found'); setTimeout(()=>card.classList.remove('found'),1500); }
+}
+home.onclick=()=>jumpTo(S.focus);
+function renderDirect(keep){
+  graph=directLayout(S.focus); painted.clear();
+  const {rows,root,half,height,totals}=graph, cw=vTree.clientWidth,ch=vTree.clientHeight;
+  const ox=half+cw/2, oy=ch/2;
+  Z.W=ox*2; Z.H=height+ch; Z.fx=ox; Z.fy=root.y+oy+root.h/2;
+  const paths=[];
+  for(const row of rows) for(const n of row){
+    n.cx=n.x+ox;n.left=n.cx-n.w/2;n.top=n.y+oy;
+    if(!n.from) continue;
+    const a=n.row<0?n:n.from, b=n.row<0?n.from:n;
+    const y1=a.y+oy+(a.slot?40:a.ref?a.h:SZ[a.size].h),y2=b.y+oy,mid=(y1+y2)/2;
+    const cls=n.link.d?'variant':({adoptive:'adopt',yushi:'yushi',lineage:'gapline'})[n.link.kind]||'';
+    paths.push(`<path class="${cls}" d="M${a.x+ox} ${y1} C${a.x+ox} ${mid} ${b.x+ox} ${mid} ${b.x+ox} ${y2}"/>`);
+  }
+  home.innerHTML=`<b>◎ ${esc(P(S.focus).name)}</b><small>${options.short?'前後6世代':'全世代'} · 祖先${totals[0]}人 / 子孫${totals[1]}人</small>`;
+  stage.innerHTML=`<div class="zin" style="width:${Z.W}px;height:${Z.H}px"><svg class="lines" width="${Z.W}" height="${Z.H}" aria-hidden="true">${paths.join('')}</svg><div class="directnodes"></div></div><div class="genlabels" aria-hidden="true"></div>`;
+  sizeStage();
+  scrollToContent({x:Z.fx+(keep?.rx||0),y:Z.fy+(keep?.ry||0)},cw/2,ch/2);
+  S.keep=keepView(); S.rendered=true; paintDirect();
+}
 function renderTree(animate, keep) {
   if (!S.focus) return;
+  if (S.direct) return renderDirect(keep);
+  painted.clear();
   const before = new Map();
   if (animate) stage.querySelectorAll('.card[data-id]').forEach(el => before.set(el.dataset.id, el.getBoundingClientRect()));
   const L = layout(S.focus), ns = [...L.nodes.values()];
@@ -373,6 +537,12 @@ stage.addEventListener('click', e => {
     renderTree(true); return;
   }
   const c = e.target.closest('.card[data-id]');
+  if (S.direct) {
+    const ref=e.target.closest('[data-ref]');
+    if(ref) { jumpTo(ref.dataset.ref); return; }
+    if(c) { e.preventDefault(); S.inspect=c.dataset.id; renderSheet(); openSheet(); }
+    return;
+  }
   if (c && c.dataset.id === S.focus) { e.preventDefault(); openSheet(); }
 });
 
@@ -391,7 +561,7 @@ vTree.addEventListener('touchmove', e => {
   e.preventDefault();
   const r = vtRect(), m = mid(e.touches[0], e.touches[1]);
   S.zoom = Math.min(ZMAX, Math.max(ZMIN, pinch.z * dist(e.touches[0], e.touches[1]) / pinch.d));
-  sizeStage(); scrollToContent(pinch.c, m.x - r.left, m.y - r.top);
+  sizeStage(); scrollToContent(pinch.c, m.x - r.left, m.y - r.top); queuePaint();
   pinchAt = Date.now();
 }, { passive: false });
 const endPinch = e => { if (pinch && e.touches.length < 2) { pinch = null; pinchAt = Date.now(); S.keep = keepView(); } };
@@ -437,7 +607,7 @@ function syncSheetUI() {
   document.body.dataset.lay = mode;
   const off = mode === 'desk' ? document.body.classList.contains('sheet-off') : mode === 'side' ? !sheet.classList.contains('open') : false;
   sheetBtn.hidden = !(tree && off);
-  if (!sheetBtn.hidden) sheetBtn.innerHTML = `<b>人物詳細</b><span>${esc(P(S.focus)?.name || '')}</span>`;
+  if (!sheetBtn.hidden) sheetBtn.innerHTML = `<b>人物詳細</b><span>${esc(P(detailId())?.name || '')}</span>`;
   zoombar.hidden = !tree;
   const c = sheet.querySelector('[data-close]'); if (c) c.hidden = mode === 'phone' && !sheet.classList.contains('open');
 }
@@ -471,11 +641,11 @@ function slotLine(p, key) {
   return `<div class="slotline ${SLOT_CLS[st]}"><b>${who}：${SLOT_TEXT[st]}</b><span>${detail}</span>${ck.length ? `<small>調べた史料：${ck.map(esc).join('、')}</small>` : ''}${note ? `<small>${esc(note)}</small>` : ''}</div>`;
 }
 function renderSheet() {
-  const p = P(S.focus); if (!p) return;
+  const p = P(detailId()); if (!p) return;
   document.title = `${p.name}｜日本史 大家系図図鑑`;
   if (!p.full) {
     const id = p.id;
-    ensureDetail([id]).then(() => { if (S.focus === id) renderSheet(); }).catch(err => {
+    ensureDetail([id]).then(() => { if (detailId() === id) renderSheet(); }).catch(err => {
       console.error(err);
       const b = sheet.querySelector('.sbody .loadmsg'); if (b) b.textContent = '詳しい情報を読み込めませんでした。通信状態を確認してください。';
     });
@@ -510,6 +680,7 @@ function renderSheet() {
     <button class="sclose" type="button" data-close aria-label="人物詳細を閉じる">× 閉じる</button>
   </div>
   <div class="sbody">
+    <a class="btn directlink" href="#/l/${encodeURIComponent(p.id)}">この人を中心に直系表示</a>
     ${DB.source === 'sample' ? '<div class="samplebar">試作データを表示しています。本番の人物データではありません。</div>' : ''}
     ${p.full ? '' : '<p class="loadmsg">詳しい情報を読み込み中…</p>'}
     <div class="hero">${ph(p, { big: true })}</div>
@@ -534,6 +705,11 @@ function renderSheet() {
   syncSheetUI();
 }
 sheet.addEventListener('click', e => {
+  if(e.target.closest('.directlink')) {
+    if(layoutMode()!=='desk') closeSheet();
+    if(S.direct && S.view==='tree' && detailId()===S.focus) jumpTo(S.focus);
+    return;
+  }
   if (e.target.closest('.rels a')) return; // リンク先へ移動（シートは開いたまま）
   if (e.target.closest('[data-close]')) { closeSheet(); return; }
   if (e.target.closest('.grab')) { sheet.classList.contains('open') ? closeSheet() : openSheet(); return; }
@@ -765,6 +941,7 @@ function renderNav() {
 }
 function show(v) {
   const was = S.view; S.view = v;
+  directUI();
   for (const [k] of VIEWS) $('#v-' + k).classList.toggle('on', k === v);
   $('#legend').hidden = v !== 'tree';
   sheet.hidden = v !== 'tree' && layoutMode() !== 'desk';
@@ -775,6 +952,9 @@ function show(v) {
 }
 function route() {
   const parts = location.hash.replace(/^#\/?/, '').split('/').map(s => { try { return decodeURIComponent(s); } catch { return s; } });
+  const wasDirect = !!S.direct, inspected=S.inspect;
+  S.direct = parts[0]==='l'; S.inspect=null;
+  if(wasDirect && !S.direct && inspected && inspected!==S.focus) renderSheet();
   if (parts[0] === 'zukan') { show('zukan'); renderZukan(); vZukan.scrollTop = 0; return; }
   if (parts[0] === 'path') {
     S.pathA = P(parts[1]) ? parts[1] : S.pathA || S.focus;
@@ -792,11 +972,11 @@ function route() {
     if (S.focus !== id) { S.focus = id; S.rendered = false; renderSheet(); }
     return;
   }
-  const id = parts[0] === 'p' && P(parts[1]) ? parts[1] : S.focus || DEFAULT_FOCUS.find(P) || DB.list[0].id;
-  const changed = id !== S.focus || !S.rendered;
+  const id = (parts[0] === 'p' || S.direct) && P(parts[1]) ? parts[1] : S.focus || DEFAULT_FOCUS.find(P) || DB.list[0].id;
+  const changed = id !== S.focus || !S.rendered || wasDirect!==S.direct || !!inspected;
   S.focus = id;
   const viewChanged = show('tree');
-  renderTree(changed && S.rendered && !viewChanged);
+  renderTree(changed && S.rendered && !viewChanged && !wasDirect);
   if (changed || !sheet.innerHTML) renderSheet();
 }
 

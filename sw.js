@@ -4,7 +4,7 @@
  * - 画像・家紋・アイコン：キャッシュを優先する（一度見た画像は圏外でも表示できる）
  * 骨組みの一覧を変えたときは VERSION を上げる。
  */
-const VERSION = 'v3';
+const VERSION = 'v4';
 const SHELL = `shell-${VERSION}`, DATA = 'data', IMG = 'img';
 const SHELL_FILES = ['./', './index.html', './css/app.css', './js/app.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-180.png'];
 
