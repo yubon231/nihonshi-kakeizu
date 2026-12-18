@@ -7,7 +7,7 @@
  * - 新しい版が有効になったとき、古い版で開いているページを1回だけ開き直す（T945）
  * sw.js を変えたときは VERSION を上げる。
  */
-const VERSION = 'v6';
+const VERSION = 'v7';
 const SHELL = `shell-${VERSION}`, DATA = 'data', IMG = 'img';
 const SHELL_FILES = ['./', './index.html', './css/app.css', './js/app.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-180.png'];
 
@@ -18,6 +18,11 @@ self.addEventListener('activate', e => {
   e.waitUntil((async () => {
     const old = (await caches.keys()).filter(k => k.startsWith('shell-') && k !== SHELL);
     await Promise.all(old.map(k => caches.delete(k)));
+    // 家康の旧版は同じURLで配信していた。無紋版への更新時にこの2枚だけ失効させる。
+    const images = await caches.open(IMG);
+    for (const kind of ['portrait','thumb']) {
+      await images.delete(new URL('img/' + kind + '/tokugawa-ieyasu.webp', self.registration.scope).href, {ignoreSearch:true});
+    }
     await self.clients.claim();
     // 古い版から更新したときだけ、開いているページを新しい版で開き直す（初めて入れたときは開き直さない）
     if (old.length) for (const c of await self.clients.matchAll({ type: 'window' })) c.navigate(c.url).catch(() => {});
@@ -40,7 +45,7 @@ const cacheFirst = async (req, name) => {
   const cache = await caches.open(name);
   const hit = await cache.match(req);
   if (hit) return hit;
-  const res = await fetch(req);
+  const res = await fetch(req, {cache:'no-cache'});
   if (res.ok) cache.put(req, res.clone());
   return res;
 };
