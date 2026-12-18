@@ -949,13 +949,34 @@ const tcard = p => `<a class="card n" href="#/p/${encodeURIComponent(p.id)}">${p
 const clanBase = c => String(c || '').replace(/（.*$/, '');
 const doneIds = c => (c.ids || []).map(P).filter(p => p && !p.unknown);
 const doneClan = name => (DB.clans || []).find(c => clanBase(c.clan) === name && c.ids);
+// 期の名前（企画書 §5「第2期以降」）。トップの「氏族から選ぶ」で、完成した氏族を期ごとにまとめる（T966）
+const PHASE_NAME = { '第2期': '古代主要氏族', '第3期': '藤原氏・公家', '第4期': '源氏・平氏', '第5期': '鎌倉・室町武家', '第6期': '戦国・安土桃山', '第7期': '江戸', '第8期': '未接続の人物・独立した家系', '第9期': '明治以後の皇室・近代以降', '第10期': '海外' };
+const phaseNo = ph => +(String(ph || '').match(/\d+/) || [99])[0];
+const TOP_MAIN = 12; // 「主な氏族」の札の数（皇室を含む）。完成した氏族は数に入れず、期ごとのまとまりに全部出す
+// 札は2種類に分ける（T966）。旧版は「皇室・完成した氏族・人数の多い氏族」を21枚で切っていたので、完成した氏族が増えると大きい氏族が押し出された
+// - main：皇室と、まだ完成していない人数の多い氏族（TOP_MAIN 枚まで）
+// - phases：完成した氏族を期ごとに全部（上限なし）。期は番号順、期の中は氏族表の順（work/clans のファイル順＝時代順）
 function topClans() {
   const cnt = new Map();
   for (const p of DB.list) if (!p.unknown && !TOP_SKIP_CLAN.has(p.clan)) cnt.set(p.clan, (cnt.get(p.clan) || 0) + 1);
   const done = new Map((DB.clans || []).map(c => [clanBase(c.clan), c]));
-  const order = ['皇室', ...done.keys(), ...[...cnt].sort((a, b) => b[1] - a[1]).map(c => c[0])];
   // 完成した氏族は、氏族表の構成員（ids）で数える。データの氏族名が家ごとに違う人も含めるため
-  return [...new Set(order)].filter(c => cnt.has(c) || done.has(c)).slice(0, 21).map(c => ({ clan: c, n: done.get(c)?.ids ? doneIds(done.get(c)).length : cnt.get(c), done: c === '皇室' ? (DB.edition ? `${DB.edition} 完成` : '') : done.has(c) ? `${done.get(c).phase || ''} 完成`.trim() : '' }));
+  const tile = c => ({ clan: c, n: done.get(c)?.ids ? doneIds(done.get(c)).length : cnt.get(c) || 0, done: c === '皇室' ? (DB.edition ? `${DB.edition} 完成` : '') : done.has(c) ? `${done.get(c).phase || ''} 完成`.trim() : '' });
+  const main = [...new Set(['皇室', ...[...cnt].sort((a, b) => b[1] - a[1]).map(c => c[0])])].filter(c => cnt.has(c) && (c === '皇室' || !done.has(c))).slice(0, TOP_MAIN).map(tile);
+  const ph = new Map();
+  for (const c of DB.clans || []) { const k = c.phase || ''; if (!ph.has(k)) ph.set(k, []); const b = clanBase(c.clan); if (!ph.get(k).some(t => t.clan === b)) ph.get(k).push(tile(b)); }
+  const phases = [...ph].sort((a, b) => phaseNo(a[0]) - phaseNo(b[0])).map(([phase, tiles]) => ({ phase, name: PHASE_NAME[phase] || '', tiles }));
+  return { main, phases };
+}
+const clanBtn = (c, small) => `<button type="button" data-tclan="${esc(c.clan)}" aria-pressed="${S.tClan === c.clan}"><b>${esc(c.clan === '皇室' ? '皇室（天皇家）' : c.clan)}</b><small>${c.n.toLocaleString('ja-JP')}人</small>${c.done && !small ? `<em>${esc(c.done)}</em>` : ''}</button>`;
+function topClanTiles() {
+  const { main, phases } = topClans();
+  // 開いておく期：いま選んでいる氏族のある期。なければ、いちばん新しい期
+  const sel = phases.findIndex(p => p.tiles.some(t => t.clan === S.tClan));
+  const openAt = sel >= 0 ? sel : phases.length - 1;
+  return `<div class="tclans" role="group" aria-label="主な氏族を選ぶ">${main.map(c => clanBtn(c)).join('')}</div>
+    ${phases.map((p, i) => `<details class="tphase"${i === openAt ? ' open' : ''}><summary><span>${esc(p.phase)}${p.name ? ` ${esc(p.name)}` : ''}</span><small>完成 ${p.tiles.length}氏族</small></summary>
+      <div class="tclans ts" role="group" aria-label="${esc(p.phase)}の完成した氏族を選ぶ">${p.tiles.map(c => clanBtn(c, true)).join('')}</div></details>`).join('')}`;
 }
 function topEraPanel() {
   const e = S.tEra, list = DB.list.filter(p => !p.unknown && (p.era || []).includes(e));
@@ -978,7 +999,8 @@ function renderTop() {
   if (!S.tEra || !eras.includes(S.tEra)) S.tEra = eras[0];
   const n = DB.list.filter(p => !p.unknown).length.toLocaleString('ja-JP');
   const feat = FEATURED.map(P).filter(p => p && !p.unknown);
-  const done = [DB.edition ? `${DB.edition}（天皇家）` : '', ...(DB.clans || []).map(c => `${c.phase || ''} ${clanBase(c.clan)}`.trim())].filter(Boolean);
+  // 完成の一覧は期ごとの数にまとめる（氏族名を全部並べると長くなるため。T966）
+  const done = [DB.edition ? `${DB.edition}（天皇家）` : '', ...topClans().phases.map(p => `${p.phase}${p.name ? ` ${p.name}` : ''}（${p.tiles.length}氏族）`)].filter(Boolean);
   vTop.innerHTML = `<div class="twrap">
   <section class="thero">
     <p class="teye">NIHONSHI KAKEIZU</p>
@@ -998,7 +1020,7 @@ function renderTop() {
   </section>
   <section class="tsec" aria-labelledby="th-clan">
     <h2 id="th-clan"><span>弐</span>氏族から選ぶ</h2>
-    <div class="tclans" role="group" aria-label="氏族を選ぶ">${topClans().map(c => `<button type="button" data-tclan="${esc(c.clan)}" aria-pressed="${S.tClan === c.clan}"><b>${esc(c.clan === '皇室' ? '皇室（天皇家）' : c.clan)}</b><small>${c.n.toLocaleString('ja-JP')}人</small>${c.done ? `<em>${esc(c.done)}</em>` : ''}</button>`).join('')}</div>
+    ${topClanTiles()}
     <div id="tClanPanel">${topClanPanel()}</div>
   </section>
   <section class="tsec" aria-labelledby="th-ppl">

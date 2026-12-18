@@ -442,6 +442,17 @@ main{top:calc(var(--header) + var(--st) + var(--pv))}
 .tclans button em{font-style:normal;font-size:10.5px;color:var(--ink);background:var(--gold);border-radius:8px;padding:0 6px;margin-top:2px}
 .tclans button[aria-pressed=true]{border-color:var(--gold);background:#2c241b}
 .tclans button:active{background:#2c241b}
+/* 完成した氏族は期ごとに折りたたむ（T966） */
+.tphase{margin:0 0 10px;border:1px solid var(--bd2);border-radius:10px;background:#16120d}
+.tphase summary{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px;padding:8px 12px;cursor:pointer;list-style:none;font-family:var(--mincho);font-weight:600;font-size:14px;letter-spacing:.08em;color:var(--gold2)}
+.tphase summary::-webkit-details-marker{display:none}
+.tphase summary::after{content:"";width:8px;height:8px;border-right:1.5px solid var(--gold);border-bottom:1.5px solid var(--gold);transform:rotate(45deg);margin:0 4px 4px 0;flex:none}
+.tphase[open] summary::after{transform:rotate(-135deg);margin:4px 4px 0 0}
+.tphase summary span{flex:1;min-width:0}
+.tphase summary small{font-family:var(--gothic);font-weight:400;font-size:11px;color:var(--muted);letter-spacing:0;white-space:nowrap}
+.tclans.ts{padding:0 10px 10px;margin:0;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:6px}
+.tclans.ts button{min-height:44px;padding:6px 9px}
+.tclans.ts button b{font-size:12.5px}
 .tsub{margin:4px 0 10px;font-family:var(--mincho);font-size:15px;color:var(--gold2);letter-spacing:.12em;font-weight:600}
 .tsub small{margin-left:10px;font-family:var(--gothic);font-size:11px;color:var(--muted);letter-spacing:0;font-weight:400}
 .thint{font-size:12.5px;color:var(--muted);margin:0}
