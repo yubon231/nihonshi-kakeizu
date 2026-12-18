@@ -254,7 +254,7 @@ body.has-provis{--pv:28px}
 .provis[hidden]{display:none}
 .provis>button{display:flex;align-items:center;gap:8px;width:100%;height:28px;padding:0 14px;text-align:left}
 .provis b{font-family:var(--mincho);letter-spacing:.15em;color:#fff2ec;border:1px solid #c0412a;border-radius:3px;padding:0 5px;font-size:11px}
-.provis span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.provis>button>span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .provis i{font-style:normal;color:var(--gold);font-size:11px}
 .provis .pv-body{display:none;padding:2px 16px 12px;color:var(--paper2);font-size:12.5px;line-height:1.7;max-height:60vh;overflow:auto;background:#1d1410}
 .provis.open .pv-body{display:block}
@@ -262,6 +262,7 @@ body.has-provis{--pv:28px}
 .pv-body p{margin:6px 0}
 .pv-body ul{margin:4px 0;padding:0;list-style:none}
 .pv-body li{margin:6px 0;display:flex;gap:8px;align-items:baseline}
+.pv-body li>.aslot{flex-shrink:0;white-space:nowrap}
 main{top:calc(var(--header) + var(--st) + var(--pv))}
 
 /* 父母の枠の状態：調査中（破線・青み）、記録なし（実線・墨）、親を持たない（二重線） */

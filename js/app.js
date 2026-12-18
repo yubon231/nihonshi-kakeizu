@@ -10,7 +10,7 @@ const LIM = { sib: 6, sp: 4, kid: 8, gk: 4 };
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const DB = { people: new Map(), list: [], source: '', shards: 1, stats: null, provisional: false, edition: '' };
+const DB = { people: new Map(), list: [], source: '', shards: 1, stats: null, provisional: false, edition: '', clans: [] };
 const S = { view: null, focus: null, expanded: new Set(), pathA: null, pathB: null, zEra: 'all', zClan: 'all', zSort: 'era', zLimit: 240, q: '', rendered: false, anc: null, ancOpen: new Set(), zoom: 1, keep: null };
 const P = id => DB.people.get(id);
 
@@ -1015,7 +1015,7 @@ const HCODE = { h: 'historical', l: 'legendary', d: 'disputed' };
 const SLOT = { r: 'unrecorded', n: 'none', u: 'unresearched' };
 const shardOf = id => { let h = 0x811c9dc5; for (let i = 0; i < id.length; i++) { h ^= id.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return h % DB.shards; };
 function loadIndex(j) {
-  DB.source = j.source; DB.shards = j.shards; DB.stats = j.stats; DB.provisional = !!j.provisional; DB.edition = j.edition || '';
+  DB.source = j.source; DB.shards = j.shards; DB.stats = j.stats; DB.provisional = !!j.provisional; DB.edition = j.edition || ''; DB.clans = j.clans || [];
   const yv = v => (v ? { year: v[0], approx: !!v[1] } : null);
   const list = j.people.map(e => ({
     id: e.i, name: e.n, kana: e.k, gender: e.g === 'm' ? 'male' : e.g === 'f' ? 'female' : 'unknown',
@@ -1039,9 +1039,13 @@ function renderProvisional() {
   const n = v => Number(v || 0).toLocaleString('ja-JP');
   // 完成版（build.js --final）：第1期の範囲は調べ終えた。残る「調査中」は第1期の範囲外の人の枠なので、その旨を出す（T932）
   if (!DB.provisional && DB.edition && u) {
-    bar.innerHTML = `<button type="button" aria-expanded="false"><b>${DB.edition} 完成版</b><span>範囲外の調査中の枠 ${n(u)} 件</span><i>説明</i></button>
-  <div class="pv-body"><p>${DB.edition}（天皇家）の範囲は調べ終えた完成版です。${n(DB.stats.people)}人を収録しています。</p>
-  <ul><li><span class="aslot st-u"><span>調査中</span></span>${DB.edition}の範囲の外にいる人の枠（${n(u)}件）。次の期で調べます。</li>
+    // 第2期以降の完成した氏族（build.js が work/clans の "completed" から入れる。T936）
+    const cl = DB.clans || [];
+    const clanHead = cl.length ? `${cl.map(c => c.clan).join('・')} 完成／` : '';
+    const clanBody = cl.length ? `<p>第2期（古代の主要氏族）は、氏族ごとに仕上げて公開しています。完成した氏族：${cl.map(c => `${c.clan}（構成員${n(c.members)}人、${c.completed}）`).join('、')}。氏族の全員と配偶者、配偶者の父母・兄弟姉妹まで調べ終えています。</p>` : '';
+    bar.innerHTML = `<button type="button" aria-expanded="false"><b>${DB.edition} 完成版</b><span>${clanHead}範囲外の調査中の枠 ${n(u)} 件</span><i>説明</i></button>
+  <div class="pv-body"><p>${DB.edition}（天皇家）の範囲は調べ終えた完成版です。${n(DB.stats.people)}人を収録しています。</p>${clanBody}
+  <ul><li><span class="aslot st-u"><span>調査中</span></span>${DB.edition}${cl.length ? 'と完成した氏族' : ''}の範囲の外にいる人の枠（${n(u)}件）。次の期・次の氏族で調べます。</li>
   <li><span class="aslot st-r"><span>記録なし</span></span>史料を調べたが、親が記されていない枠（${n(DB.stats.slots.r)}件）。調べた史料を表示します。</li>
   <li><span class="aslot st-n"><span>親を持たない</span></span>神話などで、史料の上で親を持たない人物（${n(DB.stats.slots.n)}件）。</li></ul>
   <p>記録のない親は、氏名を空けた親として表示しています。詳しい確認は今後も続けます。</p></div>`;
