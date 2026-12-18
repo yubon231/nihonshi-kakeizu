@@ -937,7 +937,8 @@ sug.addEventListener('click', e => { const r = e.target.closest('[data-id]'); if
 /* ───────── トップ（T943：時代・氏族・人物から選ぶ） ─────────
  * サイトを開くと最初にこの画面を出す（以前は徳川家康の家系図を開いていた）。
  * 氏名空欄の親（unknown）は、候補にも検索にも出さない。 */
-const vTop = $('#v-top');
+// 古い index.html（トップの枠がない版）と新しい app.js が組み合わさっても動くように、枠がなければ作る（T945）
+const vTop = $('#v-top') || (() => { const s = document.createElement('section'); s.className = 'view'; s.id = 'v-top'; s.setAttribute('aria-label', 'トップ'); $('#main').prepend(s); return s; })();
 const FEATURED = ['amaterasu', 'jimmu-tenno', 'yamato-takeru', 'shotoku-taishi', 'nakatomi-no-kamatari', 'tenmu-tenno', 'kanmu-tenno', 'sugawara-no-michizane',
   'fujiwara-no-michinaga', 'murasaki-shikibu', 'taira-no-kiyomori', 'minamoto-no-yoritomo', 'minamoto-no-yoshitsune', 'hojo-masako', 'go-daigo-tenno', 'ashikaga-takauji',
   'ashikaga-yoshimitsu', 'oda-nobunaga', 'toyotomi-hideyoshi', 'tokugawa-ieyasu', 'tokugawa-iemitsu', 'tokugawa-yoshinobu', 'meiji-tenno'];
@@ -1209,6 +1210,7 @@ async function start() {
 }
 start();
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
-  addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(err => console.warn('SW', err)));
+  // updateViaCache: 'none'：sw.js と、その中で読むファイルを HTTP キャッシュから取らない（T945）
+  addEventListener('load', () => navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(err => console.warn('SW', err)));
 }
 })();
