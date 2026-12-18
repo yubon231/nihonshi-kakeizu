@@ -10,7 +10,7 @@ const LIM = { sib: 6, sp: 4, kid: 8, gk: 4 };
 
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const DB = { people: new Map(), list: [], source: '', shards: 1, stats: null, provisional: false };
+const DB = { people: new Map(), list: [], source: '', shards: 1, stats: null, provisional: false, edition: '' };
 const S = { view: null, focus: null, expanded: new Set(), pathA: null, pathB: null, zEra: 'all', zClan: 'all', zSort: 'era', zLimit: 240, q: '', rendered: false, anc: null, ancOpen: new Set(), zoom: 1, keep: null };
 const P = id => DB.people.get(id);
 
@@ -40,6 +40,9 @@ const norm = s => String(s ?? '').normalize('NFKC')
   .replace(/[ァ-ヶ]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60))
   .replace(/./gu, c => KYU[c] || c)
   .replace(/[\s・･、。,.「」『』（）()〈〉\-ー－]/g, '').toLowerCase();
+// 読みの分からない人物は kana が空。画面には「読み不詳」と出す（T928）
+// 氏名空欄の親（実父不明・実母不明。unknown）は読みも出さない
+const kanaOf = p => p.unknown ? '' : p.kana || '読み不詳';
 function indexPeople() {
   for (const p of DB.list) {
     p._n = [norm(p.name), norm(p.kana)];
@@ -51,6 +54,7 @@ function search(q, limit = 10) {
   if (!n) return [];
   const hit = [];
   for (const p of DB.list) {
+    if (p.unknown) continue; // 氏名空欄の親は検索に出さない
     let s = -1;
     if (p._n[0].startsWith(n)) s = 0;
     else if (p._n[1].startsWith(n)) s = 1;
@@ -62,7 +66,7 @@ function search(q, limit = 10) {
   hit.sort((a, b) => a[0] - b[0] || byBirth(a[1], b[1]));
   return hit.slice(0, limit).map(h => h[1]);
 }
-const srow = (p, i, sel) => `<button class="srow" type="button" role="option" data-id="${esc(p.id)}" aria-selected="${i === sel}">${ph(p)}<span><b>${esc(p.name)}</b><small>${esc(p.kana)}・${esc(yrs(p))}${p.titles?.[0] ? '・' + esc(p.titles[0]) : ''}</small></span></button>`;
+const srow = (p, i, sel) => `<button class="srow" type="button" role="option" data-id="${esc(p.id)}" aria-selected="${i === sel}">${ph(p)}<span><b>${esc(p.name)}</b><small>${esc(kanaOf(p))}・${esc(yrs(p))}${p.titles?.[0] ? '・' + esc(p.titles[0]) : ''}</small></span></button>`;
 
 /* ───────── 関係の整理 ───────── */
 const uniq = arr => { const seen = new Set(); return arr.filter(l => !seen.has(l.id) && seen.add(l.id)); };
@@ -153,8 +157,11 @@ function layout(fid) {
   // 親（上1段）
   // 父母の枠：実親（父・母）→ 養親など → 「別の伝え」の親。うまらない枠は状態のカード（調査中・記録なし・親を持たない）
   const sp0 = slotParents(F), ps = [];
-  ps.push(sp0.father ? { id: sp0.father.id } : { id: 'slot:father', slot: 'father' });
-  ps.push(sp0.mother ? { id: sp0.mother.id } : { id: 'slot:mother', slot: 'mother' });
+  // 氏名空欄の親（実父不明・実母不明）からは、さらに遡らない（枠も出さない）
+  if (!F.unknown) {
+    ps.push(sp0.father ? { id: sp0.father.id } : { id: 'slot:father', slot: 'father' });
+    ps.push(sp0.mother ? { id: sp0.mother.id } : { id: 'slot:mother', slot: 'mother' });
+  }
   for (const l of parentsOf(F)) if (l.kind !== 'biological' && !ps.some(x => x.id === l.id)) ps.push({ id: l.id });
   for (const l of altParents(F)) if (!ps.some(x => x.id === l.id)) ps.push({ id: l.id, alt: true });
   const row0core = rows[0].filter(n => !n.more && !n.spIdx && n.spIdx !== 0);
@@ -675,7 +682,7 @@ function renderSheet() {
   <button class="grab" type="button" aria-label="詳細を開閉"><i></i></button>
   <div class="peek">
     ${ph(p)}
-    <div><h2>${esc(p.name)}</h2><div class="kana">${esc(p.kana)}</div><div class="yrs">${esc(yrs(p))}　${esc(kyonen(p))}</div></div>
+    <div><h2>${esc(p.name)}</h2><div class="kana">${esc(kanaOf(p))}</div><div class="yrs">${esc(yrs(p))}　${esc(kyonen(p))}</div></div>
     <button class="more" type="button" data-open>詳しく</button>
     <button class="sclose" type="button" data-close aria-label="人物詳細を閉じる">× 閉じる</button>
   </div>
@@ -724,13 +731,13 @@ function renderZukan() {
   const clanCount = new Map();
   DB.list.forEach(p => clanCount.set(p.clan, (clanCount.get(p.clan) || 0) + 1));
   const clans = [...clanCount].sort((a, b) => b[1] - a[1]).map(c => c[0]);
-  let list = S.q ? search(S.q, 9999) : [...DB.list];
+  let list = S.q ? search(S.q, 9999) : DB.list.filter(p => !p.unknown); // 氏名空欄の親は図鑑に並べない
   if (S.zEra !== 'all') list = list.filter(p => (p.era || []).includes(S.zEra));
   if (S.zClan !== 'all') list = list.filter(p => p.clan === S.zClan);
   const card = p => `<a class="card n" href="#/p/${encodeURIComponent(p.id)}">${ph(p, { tag: true })}<span class="nm">${esc(p.name)}</span><span class="yr">${esc(yrs(p))}</span></a>`;
   // 数千人を一度に描くと重いので、S.zLimit 人ずつ表示する（軽量化、T044）
   let body = '';
-  const sorted = S.zSort === 'kana' ? [...list].sort((a, b) => a.kana.localeCompare(b.kana, 'ja')) : [...list].sort(byBirth);
+  const sorted = S.zSort === 'kana' ? [...list].sort((a, b) => (!a.kana - !b.kana) || a.kana.localeCompare(b.kana, 'ja')) : [...list].sort(byBirth);
   const shown = sorted.slice(0, S.zLimit);
   if (!list.length) body = '<p class="empty">該当する人物がいません。</p>';
   else if (S.zSort === 'kana') body = shown.map(card).join('');
@@ -1008,12 +1015,12 @@ const HCODE = { h: 'historical', l: 'legendary', d: 'disputed' };
 const SLOT = { r: 'unrecorded', n: 'none', u: 'unresearched' };
 const shardOf = id => { let h = 0x811c9dc5; for (let i = 0; i < id.length; i++) { h ^= id.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return h % DB.shards; };
 function loadIndex(j) {
-  DB.source = j.source; DB.shards = j.shards; DB.stats = j.stats; DB.provisional = !!j.provisional;
+  DB.source = j.source; DB.shards = j.shards; DB.stats = j.stats; DB.provisional = !!j.provisional; DB.edition = j.edition || '';
   const yv = v => (v ? { year: v[0], approx: !!v[1] } : null);
   const list = j.people.map(e => ({
     id: e.i, name: e.n, kana: e.k, gender: e.g === 'm' ? 'male' : e.g === 'f' ? 'female' : 'unknown',
     historicity: HCODE[e.h] || 'historical', era: e.e || [], clan: e.c || '', birth: yv(e.b), death: yv(e.d),
-    titles: e.t ? [e.t] : [], img: e.m ? 1 : 0, aliases: (e.a || []).map(name => ({ name })),
+    titles: e.t ? [e.t] : [], img: e.m ? 1 : 0, unknown: !!e.q, aliases: (e.a || []).map(name => ({ name })),
     slot: { father: SLOT[e.p?.[0]] || null, mother: SLOT[e.p?.[1]] || null }, _e: e,
   }));
   const rel = a => { const o = { id: list[a[0]].id, kind: KINDS[a[1]] || a[1] }; if (a[2]) o.d = 1; if (a[3] != null) o.gen = a[3]; return o; };
@@ -1029,8 +1036,18 @@ function loadIndex(j) {
 /* 暫定版の表示：未調査の父母の枠が残るあいだは、画面の上に暫定版と出す（企画書 §7、T044） */
 function renderProvisional() {
   const bar = $('#provis'), u = DB.stats?.slots?.u || 0;
-  if (!DB.provisional && !u) { bar.hidden = true; document.body.classList.remove('has-provis'); return; }
   const n = v => Number(v || 0).toLocaleString('ja-JP');
+  // 完成版（build.js --final）：第1期の範囲は調べ終えた。残る「調査中」は第1期の範囲外の人の枠なので、その旨を出す（T932）
+  if (!DB.provisional && DB.edition && u) {
+    bar.innerHTML = `<button type="button" aria-expanded="false"><b>${DB.edition} 完成版</b><span>範囲外の調査中の枠 ${n(u)} 件</span><i>説明</i></button>
+  <div class="pv-body"><p>${DB.edition}（天皇家）の範囲は調べ終えた完成版です。${n(DB.stats.people)}人を収録しています。</p>
+  <ul><li><span class="aslot st-u"><span>調査中</span></span>${DB.edition}の範囲の外にいる人の枠（${n(u)}件）。次の期で調べます。</li>
+  <li><span class="aslot st-r"><span>記録なし</span></span>史料を調べたが、親が記されていない枠（${n(DB.stats.slots.r)}件）。調べた史料を表示します。</li>
+  <li><span class="aslot st-n"><span>親を持たない</span></span>神話などで、史料の上で親を持たない人物（${n(DB.stats.slots.n)}件）。</li></ul>
+  <p>記録のない親は、氏名を空けた親として表示しています。詳しい確認は今後も続けます。</p></div>`;
+    bar.hidden = false; document.body.classList.add('has-provis'); return;
+  }
+  if (!DB.provisional && !u) { bar.hidden = true; document.body.classList.remove('has-provis'); return; }
   bar.innerHTML = `<button type="button" aria-expanded="false"><b>暫定版</b><span>調査中の父母の枠 ${n(u)} 件</span><i>説明</i></button>
   <div class="pv-body"><p>この図鑑は調査の途中で公開している暫定版です。${n(DB.stats.people)}人を収録しています。父母の枠は次の3つに分けて表示しています。</p>
   <ul><li><span class="aslot st-u"><span>調査中</span></span>まだ調べ終えていない枠（${n(u)}件）。今後の調査で親がわかることがあります。</li>
