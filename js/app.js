@@ -2,7 +2,6 @@
 'use strict';
 (() => {
 const ERAS = ['神話', '古墳', '飛鳥', '奈良', '平安', '鎌倉', '南北朝', '室町', '戦国', '安土桃山', '江戸', '幕末'];
-const DEFAULT_FOCUS = ['tokugawa-ieyasu', 'minamoto-no-yoritomo', 'amaterasu'];
 const PR = { biological: 0, adoptive: 1, yushi: 2, lineage: 3 };
 const SZ = { f: { w: 116, h: 160 }, n: { w: 84, h: 120 }, s: { w: 62, h: 84 } };
 const GAP = 14, SGAP = 30, VGAP = 58;
@@ -11,7 +10,7 @@ const LIM = { sib: 6, sp: 4, kid: 8, gk: 4 };
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const DB = { people: new Map(), list: [], source: '', shards: 1, stats: null, provisional: false, edition: '', clans: [] };
-const S = { view: null, focus: null, expanded: new Set(), pathA: null, pathB: null, zEra: 'all', zClan: 'all', zSort: 'era', zLimit: 240, q: '', rendered: false, anc: null, ancOpen: new Set(), zoom: 1, keep: null };
+const S = { view: null, focus: null, expanded: new Set(), pathA: null, pathB: null, zEra: 'all', zClan: 'all', zSort: 'era', zLimit: 240, q: '', tEra: null, tClan: null, tq: '', rendered: false, anc: null, ancOpen: new Set(), zoom: 1, keep: null };
 const P = id => DB.people.get(id);
 
 /* ───────── 表示用の小道具 ───────── */
@@ -935,13 +934,126 @@ sug.addEventListener('mousedown', e => e.preventDefault());
 sug.addEventListener('click', e => { const r = e.target.closest('[data-id]'); if (r) goPerson(r.dataset.id); });
 
 /* ───────── 画面の切り替えと URL ───────── */
+/* ───────── トップ（T943：時代・氏族・人物から選ぶ） ─────────
+ * サイトを開くと最初にこの画面を出す（以前は徳川家康の家系図を開いていた）。
+ * 氏名空欄の親（unknown）は、候補にも検索にも出さない。 */
+const vTop = $('#v-top');
+const FEATURED = ['amaterasu', 'jimmu-tenno', 'yamato-takeru', 'shotoku-taishi', 'nakatomi-no-kamatari', 'tenmu-tenno', 'kanmu-tenno', 'sugawara-no-michizane',
+  'fujiwara-no-michinaga', 'murasaki-shikibu', 'taira-no-kiyomori', 'minamoto-no-yoritomo', 'minamoto-no-yoshitsune', 'hojo-masako', 'go-daigo-tenno', 'ashikaga-takauji',
+  'ashikaga-yoshimitsu', 'oda-nobunaga', 'toyotomi-hideyoshi', 'tokugawa-ieyasu', 'tokugawa-iemitsu', 'tokugawa-yoshinobu', 'meiji-tenno'];
+const TOP_SKIP_CLAN = new Set(['', '不明', '不詳']);
+const topScore = p => (p.up || []).length + (p.down || []).length + (p.spouses || []).length + (p.img ? 40 : 0) + (FEATURED.includes(p.id) ? 30 : 0);
+const topPick = (list, n) => list.filter(p => !p.unknown).sort((a, b) => topScore(b) - topScore(a) || byBirth(a, b)).slice(0, n).sort(byBirth);
+const tcard = p => `<a class="card n" href="#/p/${encodeURIComponent(p.id)}">${ph(p, { tag: true })}<span class="nm">${esc(p.name)}</span><span class="yr">${esc(yrs(p))}</span></a>`;
+const clanBase = c => String(c || '').replace(/（.*$/, '');
+const doneIds = c => (c.ids || []).map(P).filter(p => p && !p.unknown);
+const doneClan = name => (DB.clans || []).find(c => clanBase(c.clan) === name && c.ids);
+function topClans() {
+  const cnt = new Map();
+  for (const p of DB.list) if (!p.unknown && !TOP_SKIP_CLAN.has(p.clan)) cnt.set(p.clan, (cnt.get(p.clan) || 0) + 1);
+  const done = new Map((DB.clans || []).map(c => [clanBase(c.clan), c]));
+  const order = ['皇室', ...done.keys(), ...[...cnt].sort((a, b) => b[1] - a[1]).map(c => c[0])];
+  // 完成した氏族は、氏族表の構成員（ids）で数える。データの氏族名が家ごとに違う人も含めるため
+  return [...new Set(order)].filter(c => cnt.has(c) || done.has(c)).slice(0, 21).map(c => ({ clan: c, n: done.get(c)?.ids ? doneIds(done.get(c)).length : cnt.get(c), done: c === '皇室' ? (DB.edition ? `${DB.edition} 完成` : '') : done.has(c) ? `${done.get(c).phase || ''} 完成`.trim() : '' }));
+}
+function topEraPanel() {
+  const e = S.tEra, list = DB.list.filter(p => !p.unknown && (p.era || []).includes(e));
+  return `<div class="tgrid">${topPick(list, 12).map(tcard).join('')}</div>
+    <a class="btn tmore" href="#/zukan" data-zera="${esc(e)}">${esc(e)}の全員を図鑑で見る（${list.length.toLocaleString('ja-JP')}人）</a>`;
+}
+function topClanPanel() {
+  const c = S.tClan; if (!c) return '<p class="thint">氏族を選ぶと、主な人物が出ます。</p>';
+  const dc = doneClan(c);
+  if (dc) { // 完成した氏族：氏族表の構成員を全員出す
+    const all = doneIds(dc).sort(byBirth);
+    return `<h3 class="tsub">${esc(dc.clan)}<small>${esc(dc.phase || '')} 完成・構成員${all.length}人</small></h3><div class="tgrid">${all.map(tcard).join('')}</div>`;
+  }
+  const list = DB.list.filter(p => !p.unknown && p.clan === c);
+  return `<h3 class="tsub">${esc(c === '皇室' ? '皇室（天皇家）' : c)}</h3><div class="tgrid">${topPick(list, 12).map(tcard).join('')}</div>
+    <a class="btn tmore" href="#/zukan" data-zclan="${esc(c)}">${esc(c)}の全員を図鑑で見る（${list.length.toLocaleString('ja-JP')}人）</a>`;
+}
+function renderTop() {
+  const eras = ERAS.filter(e => DB.list.some(p => !p.unknown && (p.era || []).includes(e)));
+  if (!S.tEra || !eras.includes(S.tEra)) S.tEra = eras[0];
+  const n = DB.list.filter(p => !p.unknown).length.toLocaleString('ja-JP');
+  const feat = FEATURED.map(P).filter(p => p && !p.unknown);
+  const done = [DB.edition ? `${DB.edition}（天皇家）` : '', ...(DB.clans || []).map(c => `${c.phase || ''} ${clanBase(c.clan)}`.trim())].filter(Boolean);
+  vTop.innerHTML = `<div class="twrap">
+  <section class="thero">
+    <p class="teye">NIHONSHI KAKEIZU</p>
+    <h1>日本史 大家系図図鑑</h1>
+    <p class="tlead">神話から幕末まで、${n}人を1つの家系図でつないでいます。時代・氏族・人物から選んで、家系図を開いてください。</p>
+    <div class="tsearch" role="search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+      <input id="tq" type="search" placeholder="人物名・読み・別名で探す" autocomplete="off" enterkeyhint="search" aria-label="人物名・読み・別名で探す" value="${esc(S.tq || '')}">
+      <div class="tsug" id="tsug" role="listbox"></div>
+    </div>
+    ${done.length ? `<p class="tdone">完成：${done.map(esc).join('・')}</p>` : ''}
+  </section>
+  <section class="tsec" aria-labelledby="th-era">
+    <h2 id="th-era"><span>壱</span>時代から選ぶ</h2>
+    <div class="chips tera" role="group" aria-label="時代を選ぶ">${eras.map(e => `<button type="button" data-tera="${e}" aria-pressed="${S.tEra === e}">${e}</button>`).join('')}</div>
+    <div id="tEraPanel">${topEraPanel()}</div>
+  </section>
+  <section class="tsec" aria-labelledby="th-clan">
+    <h2 id="th-clan"><span>弐</span>氏族から選ぶ</h2>
+    <div class="tclans" role="group" aria-label="氏族を選ぶ">${topClans().map(c => `<button type="button" data-tclan="${esc(c.clan)}" aria-pressed="${S.tClan === c.clan}"><b>${esc(c.clan === '皇室' ? '皇室（天皇家）' : c.clan)}</b><small>${c.n.toLocaleString('ja-JP')}人</small>${c.done ? `<em>${esc(c.done)}</em>` : ''}</button>`).join('')}</div>
+    <div id="tClanPanel">${topClanPanel()}</div>
+  </section>
+  <section class="tsec" aria-labelledby="th-ppl">
+    <h2 id="th-ppl"><span>参</span>人物から選ぶ</h2>
+    <div class="tgrid">${feat.map(tcard).join('')}</div>
+    <div class="trow"><a class="btn" href="#/zukan" data-zall>すべての人物を図鑑で見る</a></div>
+  </section>
+  <p class="tnote">人物を選ぶと、その人を中心にした家系図が開きます。画面下（PCでは上）の「トップ」で、いつでもこの画面に戻れます。</p>
+</div>`;
+  fillTopSuggest();
+}
+let tHits = [], tSel = 0;
+function fillTopSuggest() {
+  const inp = $('#tq'), box = $('#tsug'); if (!inp || !box) return;
+  tHits = search(inp.value, 8); tSel = 0;
+  box.innerHTML = tHits.map((p, i) => srow(p, i, tSel)).join('');
+  box.classList.toggle('on', tHits.length > 0 && document.activeElement === inp);
+}
+vTop.addEventListener('input', e => { if (e.target.id === 'tq') { S.tq = e.target.value; fillTopSuggest(); } });
+vTop.addEventListener('focusin', e => { if (e.target.id === 'tq') fillTopSuggest(); });
+vTop.addEventListener('focusout', e => { if (e.target.id === 'tq') setTimeout(() => $('#tsug')?.classList.remove('on'), 150); });
+vTop.addEventListener('keydown', e => {
+  if (e.target.id !== 'tq') return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault(); if (!tHits.length) return;
+    tSel = (tSel + (e.key === 'ArrowDown' ? 1 : tHits.length - 1)) % tHits.length;
+    $('#tsug').querySelectorAll('.srow').forEach((r, i) => r.setAttribute('aria-selected', i === tSel));
+  } else if (e.key === 'Enter') { e.preventDefault(); if (tHits[tSel]) { S.tq = ''; location.hash = '#/p/' + encodeURIComponent(tHits[tSel].id); } }
+  else if (e.key === 'Escape') { $('#tsug').classList.remove('on'); e.target.blur(); }
+});
+vTop.addEventListener('mousedown', e => { if (e.target.closest('#tsug')) e.preventDefault(); });
+vTop.addEventListener('click', e => {
+  const r = e.target.closest('#tsug [data-id]'); if (r) { S.tq = ''; location.hash = '#/p/' + encodeURIComponent(r.dataset.id); return; }
+  const er = e.target.closest('[data-tera]');
+  if (er) { S.tEra = er.dataset.tera; vTop.querySelectorAll('[data-tera]').forEach(b => b.setAttribute('aria-pressed', b === er)); $('#tEraPanel').innerHTML = topEraPanel(); return; }
+  const cl = e.target.closest('[data-tclan]');
+  if (cl) {
+    S.tClan = S.tClan === cl.dataset.tclan ? null : cl.dataset.tclan;
+    vTop.querySelectorAll('[data-tclan]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tclan === S.tClan));
+    const pn = $('#tClanPanel'); pn.innerHTML = topClanPanel();
+    if (S.tClan) pn.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    return;
+  }
+  // 図鑑への導線：選んだ時代・氏族で絞り込んだ図鑑を開く
+  const z = e.target.closest('[data-zera],[data-zclan],[data-zall]');
+  if (z) { S.q = ''; S.zLimit = 240; S.zEra = z.dataset.zera || 'all'; S.zClan = z.dataset.zclan || 'all'; }
+});
+
 const VIEWS = [
+  ['top', 'トップ', '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h5v-6h4v6h5V10"/>'],
   ['tree', '家系図', '<path d="M12 5v4M6 13V11h12v2M12 9v4"/><rect x="9" y="1.5" width="6" height="4" rx="1"/><rect x="3" y="13" width="6" height="6" rx="1"/><rect x="15" y="13" width="6" height="6" rx="1"/><rect x="9.5" y="13" width="5" height="6" rx="1"/>'],
   ['anc', '遡る', '<path d="M5 20V14h7M12 14V8h7M12 14v6M19 8V3M19 8v5"/><circle cx="5" cy="20" r="1.6"/>'],
   ['zukan', '図鑑', '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>'],
   ['path', 'つながり', '<circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M7.5 6H14a3 3 0 010 6H10a3 3 0 000 6h6.5"/>'],
 ];
-const hrefOf = v => (v === 'tree' ? `#/p/${encodeURIComponent(S.focus || '')}` : v === 'anc' ? `#/a/${encodeURIComponent(S.anc || S.focus || '')}` : v === 'zukan' ? '#/zukan' : `#/path/${encodeURIComponent(S.pathA || '')}/${encodeURIComponent(S.pathB || '')}`);
+const hrefOf = v => (v === 'top' ? '#/' : v === 'tree' ? `#/p/${encodeURIComponent(S.focus || '')}` : v === 'anc' ? `#/a/${encodeURIComponent(S.anc || S.focus || '')}` : v === 'zukan' ? '#/zukan' : `#/path/${encodeURIComponent(S.pathA || '')}/${encodeURIComponent(S.pathB || '')}`);
 function renderNav() {
   $('#botnav').innerHTML = VIEWS.map(([v, l, i]) => `<a href="${hrefOf(v)}" data-v="${v}" ${S.view === v ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${i}</svg>${l}</a>`).join('');
   $('#topnav').innerHTML = VIEWS.map(([v, l]) => `<a href="${hrefOf(v)}" data-v="${v}" ${S.view === v ? 'aria-current="page"' : ''}>${l}</a>`).join('');
@@ -951,7 +1063,8 @@ function show(v) {
   directUI();
   for (const [k] of VIEWS) $('#v-' + k).classList.toggle('on', k === v);
   $('#legend').hidden = v !== 'tree';
-  sheet.hidden = v !== 'tree' && layoutMode() !== 'desk';
+  sheet.hidden = v === 'top' || (v !== 'tree' && layoutMode() !== 'desk');
+  document.body.classList.toggle('v-top', v === 'top');
   syncSheetUI();
   if (v !== 'zukan' && S.q) { S.q = ''; }
   renderNav();
@@ -962,6 +1075,9 @@ function route() {
   const wasDirect = !!S.direct, inspected=S.inspect;
   S.direct = parts[0]==='l'; S.inspect=null;
   if(wasDirect && !S.direct && inspected && inspected!==S.focus) renderSheet();
+  // トップ（#/）と、知らない画面名はトップを出す（T943）
+  const KNOWN = ['p', 'l', 'a', 'zukan', 'path'];
+  if (!KNOWN.includes(parts[0])) { show('top'); renderTop(); vTop.scrollTop = 0; document.title = '日本史 大家系図図鑑'; return; }
   if (parts[0] === 'zukan') { show('zukan'); renderZukan(); vZukan.scrollTop = 0; return; }
   if (parts[0] === 'path') {
     S.pathA = P(parts[1]) ? parts[1] : S.pathA || S.focus;
@@ -969,7 +1085,8 @@ function route() {
     show('path'); renderPath(); return;
   }
   if (parts[0] === 'a') {
-    const id = P(parts[1]) ? parts[1] : S.anc || S.focus || DEFAULT_FOCUS.find(P) || DB.list[0].id;
+    const id = P(parts[1]) ? parts[1] : S.anc || S.focus;
+    if (!id) { location.replace('#/'); return; } // 人物がまだ選ばれていなければトップへ
     if (id !== S.anc) { // 本人と父母を開いた状態（祖父母まで見える）から始める
       S.anc = id;
       S.ancOpen = new Set([id, ...bioParents(P(id)).map(l => ancKey(id, l.id))]);
@@ -979,7 +1096,8 @@ function route() {
     if (S.focus !== id) { S.focus = id; S.rendered = false; renderSheet(); }
     return;
   }
-  const id = (parts[0] === 'p' || S.direct) && P(parts[1]) ? parts[1] : S.focus || DEFAULT_FOCUS.find(P) || DB.list[0].id;
+  const id = (parts[0] === 'p' || S.direct) && P(parts[1]) ? parts[1] : S.focus;
+  if (!id) { location.replace('#/'); return; } // 人物がまだ選ばれていなければトップへ
   const changed = id !== S.focus || !S.rendered || wasDirect!==S.direct || !!inspected;
   S.focus = id;
   const viewChanged = show('tree');
@@ -1001,7 +1119,7 @@ addEventListener('resize', () => {
     if (lastMode && mode !== lastMode && mode !== 'desk') document.body.classList.remove('sheet-off');
     if (lastMode && mode !== lastMode && mode === 'side') sheet.classList.remove('open'); // 横向きにしたら図を広く見せる
     lastMode = mode;
-    sheet.hidden = S.view !== 'tree' && mode !== 'desk';
+    sheet.hidden = S.view === 'top' || (S.view !== 'tree' && mode !== 'desk');
     syncSheetUI();
     if (S.view === 'tree' && S.rendered) renderTree(false, keep);
   }, 150);
