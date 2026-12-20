@@ -466,3 +466,10 @@ main{top:calc(var(--header) + var(--st) + var(--pv))}
   .thero h1{font-size:24px;margin:4px 0 6px}
   .tlead{margin-bottom:12px}
 }
+
+/* 未接続の候補（T1375） */
+.cand-note{margin:12px auto;max-width:720px;padding:12px 16px;border:1px dashed #b8860b;border-radius:8px;background:#fffaf0;color:#333}
+.cand-note h2{font-size:1.05em;margin:0 0 6px}
+.cand-note dl{margin:8px 0 0;display:grid;grid-template-columns:auto 1fr;gap:4px 12px}
+.cand-note dt{font-weight:bold;white-space:nowrap}
+.cand-note dd{margin:0}

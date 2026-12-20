@@ -1095,6 +1095,7 @@ function show(v) {
 }
 function route() {
   const parts = location.hash.replace(/^#\/?/, '').split('/').map(s => { try { return decodeURIComponent(s); } catch { return s; } });
+  for (const x of document.querySelectorAll('.cand-note')) x.remove(); // 未接続の候補の説明は、その旧リンクの間だけ出す（T1375）
   const wasDirect = !!S.direct, inspected=S.inspect;
   S.direct = parts[0]==='l'; S.inspect=null;
   if(wasDirect && !S.direct && inspected && inspected!==S.focus) renderSheet();
@@ -1119,6 +1120,7 @@ function route() {
     if (S.focus !== id) { S.focus = id; S.rendered = false; renderSheet(); }
     return;
   }
+  if (['p', 'l', 'a'].includes(parts[0]) && !P(parts[1]) && DB.cand?.has(parts[1])) { showCandidate(parts[1]); return; }
   const id = (parts[0] === 'p' || S.direct) && P(parts[1]) ? parts[1] : S.focus;
   if (!id) { location.replace('#/'); return; } // 人物がまだ選ばれていなければトップへ
   const changed = id !== S.focus || !S.rendered || wasDirect!==S.direct || !!inspected;
@@ -1126,6 +1128,21 @@ function route() {
   const viewChanged = show('tree');
   renderTree(changed && S.rendered && !viewChanged && !wasDirect);
   if (changed || !sheet.innerHTML) renderSheet();
+}
+
+/* 未接続の候補（T1375）：既登録だが、資料で系図につなぐ根拠がない人物。家系図には入れず、旧リンクで開いたときにだけ説明を出す */
+function showCandidate(id) {
+  let c = DB.cand.get(id);
+  if (c.q) c = DB.cand.get(c.of) || c; // 候補専用の空欄親の旧リンクは、その候補を出す
+  show('top'); renderTop(); vTop.scrollTop = 0;
+  const src = (c.sources || []).map(x => esc(x.title || x)).join('、');
+  const box = document.createElement('section');
+  box.className = 'cand-note'; box.setAttribute('role', 'note');
+  box.innerHTML = `<h2>未接続の候補：${esc(c.n)}</h2>
+  <p>この人物は以前の版で家系図に入っていましたが、つなぐ根拠が資料で確かめられないため、今は家系図に入れていません。人物の記録は残しています。</p>
+  <dl><dt>理由</dt><dd>${esc(c.reason)}</dd><dt>戻す条件</dt><dd>${esc(c.restoreWhen)}</dd>${c.checked?.length ? `<dt>確かめた資料</dt><dd>${c.checked.map(esc).join('、')}</dd>` : ''}${src ? `<dt>以前の典拠</dt><dd>${src}</dd>` : ''}</dl>`;
+  vTop.prepend(box);
+  document.title = c.n + '（未接続の候補）｜日本史 大家系図図鑑';
 }
 
 /* ───────── 起動 ───────── */
@@ -1157,6 +1174,7 @@ const SLOT = { r: 'unrecorded', n: 'none', u: 'unresearched' };
 const shardOf = id => { let h = 0x811c9dc5; for (let i = 0; i < id.length; i++) { h ^= id.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return h % DB.shards; };
 function loadIndex(j) {
   DB.source = j.source; DB.shards = j.shards; DB.stats = j.stats; DB.provisional = !!j.provisional; DB.edition = j.edition || ''; DB.clans = j.clans || [];
+  DB.cand = new Map((j.candidates || []).map(c => [c.i, c])); // 未接続の候補（T1375）：家系図の外。旧リンクで開くと候補と表示する
   const yv = v => (v ? { year: v[0], approx: !!v[1] } : null);
   const list = j.people.map(e => ({
     id: e.i, name: e.n, kana: e.k, gender: e.g === 'm' ? 'male' : e.g === 'f' ? 'female' : 'unknown',
