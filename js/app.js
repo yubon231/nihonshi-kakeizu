@@ -10,7 +10,7 @@ const LIM = { sib: 6, sp: 4, kid: 8, gk: 4 };
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const DB = { people: new Map(), list: [], source: '', shards: 1, stats: null, provisional: false, edition: '', clans: [] };
-const S = { view: null, focus: null, expanded: new Set(), pathA: null, pathB: null, zEra: 'all', zClan: 'all', zSort: 'era', zLimit: 240, q: '', tEra: null, tClan: null, tq: '', rendered: false, anc: null, ancOpen: new Set(), zoom: 1, keep: null };
+const S = { view: null, focus: null, expanded: new Set(), pathA: null, pathB: null, pathMode: 'all', zEra: 'all', zClan: 'all', zSort: 'era', zLimit: 240, q: '', tEra: null, tClan: null, tq: '', rendered: false, anc: null, ancOpen: new Set(), zoom: 1, keep: null };
 const P = id => DB.people.get(id);
 
 /* ───────── 表示用の小道具 ───────── */
@@ -842,47 +842,139 @@ vAnc.addEventListener('click', e => {
   renderAnc();
 });
 
-/* ───────── つながりを辿る ───────── */
-const vPath = $('#v-path');
-function neighbors(id) {
-  const p = P(id), out = [];
-  for (const l of p.up || []) out.push([l.id, upLabel(P(l.id), l), l.kind === 'lineage']);
-  for (const l of p.down || []) out.push([l.id, downLabel(l), l.kind === 'lineage']);
-  for (const l of p.spouses || []) out.push([l.id, '配偶者', false]);
-  for (const s of siblingsOf(p)) out.push([s.id, siblingLabel(p, P(s.id), s), false]);
-  return out;
-}
-function findPath(a, b) {
-  if (!a || !b) return null;
-  const prev = new Map([[a, null]]), q = [a];
-  for (let i = 0; i < q.length; i++) {
-    const c = q[i]; if (c === b) break;
-    for (const [n, label, lin] of neighbors(c)) if (!prev.has(n)) { prev.set(n, [c, label, lin]); q.push(n); }
+/* ───────── つながりを辿る（T044PATH） ─────────
+   関係は親子（実・養・猶）と婚姻だけを、それぞれ1と数える。兄弟姉妹の線と系譜の中略線は使わない。
+   「すべての関係」：親子（実・養・猶）と婚姻の線で最短の経路。
+   「血縁のみ」：実の親を上って共通の祖先に至り、実の子を下る最短の経路（子を介した夫婦は血縁に数えない）。
+   異説の線と氏名空欄の親は通らない。下の PATH-CORE の区画は検査（work/T044PATH-check.cjs）からも読み込む。 */
+/* PATH-CORE START */
+const PATH_NAMES = {
+  biological: { up: ['父', '母', '親'], down: ['息子', '娘', '子'] },
+  adoptive: { up: ['養父', '養母', '養親'], down: ['養子', '養女', '養子'] },
+  yushi: { up: ['猶父', '猶母', '猶親'], down: ['猶子', '猶子', '猶子'] },
+};
+function pathCore(P) {
+  const gi = id => { const g = P(id)?.gender; return g === 'male' ? 0 : g === 'female' ? 1 : 2; };
+  const usable = id => { const q = P(id); return !!q && !q.unknown; };
+  const upName = (kind, id) => PATH_NAMES[kind].up[gi(id)];
+  const downName = (kind, id) => PATH_NAMES[kind].down[gi(id)];
+  const spName = id => ['夫', '妻', '配偶者'][gi(id)];
+  // 1歩でたどれる人：[相手, 相手の続柄（前の人から見て）, 向き]
+  function edges(id, mode) {
+    const p = P(id), out = [];
+    if (!p) return out;
+    const bloodOnly = mode === 'blood';
+    for (const l of p.up || []) if (!l.d && PATH_NAMES[l.kind] && (!bloodOnly || l.kind === 'biological') && usable(l.id)) out.push([l.id, upName(l.kind, l.id), 'up']);
+    if (!bloodOnly) for (const l of p.spouses || []) if (!l.d && usable(l.id)) out.push([l.id, spName(l.id), 'sp']);
+    for (const l of p.down || []) if (!l.d && PATH_NAMES[l.kind] && (!bloodOnly || l.kind === 'biological') && usable(l.id)) out.push([l.id, downName(l.kind, l.id), 'down']);
+    return out;
   }
-  if (!prev.has(b)) return null;
-  const path = []; let c = b;
-  while (c) { const pv = prev.get(c); path.unshift({ id: c, label: pv?.[1], lin: pv?.[2] }); c = pv ? pv[0] : null; }
-  return path;
+  // すべての関係：幅優先で最短
+  function findAll(a, b) {
+    if (!usable(a) || !usable(b) || a === b) return null;
+    const prev = new Map([[a, null]]), q = [a];
+    for (let i = 0; i < q.length && !prev.has(b); i++) {
+      for (const [n, label, dir] of edges(q[i], 'all')) if (!prev.has(n)) { prev.set(n, [q[i], label, dir]); q.push(n); }
+    }
+    if (!prev.has(b)) return null;
+    const steps = []; let c = b;
+    while (c) { const pv = prev.get(c); steps.unshift({ id: c, label: pv?.[1] || '', dir: pv?.[2] || '' }); c = pv ? pv[0] : null; }
+    return { mode: 'all', steps, dist: steps.length - 1 };
+  }
+  // 実の親だけを上った祖先：id → [1つ下（本人寄り）の人, 代数]
+  function ancestors(x) {
+    const m = new Map([[x, [null, 0]]]), q = [x];
+    for (let i = 0; i < q.length; i++) {
+      const c = q[i], d = m.get(c)[1];
+      for (const [n] of edges(c, 'blood').filter(e => e[2] === 'up')) if (!m.has(n)) { m.set(n, [c, d + 1]); q.push(n); }
+    }
+    return m;
+  }
+  // 血縁のみ：共通の祖先を経て、上りの代数と下りの代数の和が最小
+  function findBlood(a, b) {
+    if (!usable(a) || !usable(b) || a === b) return null;
+    const A = ancestors(a), B = ancestors(b);
+    let best = null;
+    for (const [c, [, da]] of A) {
+      const hb = B.get(c); if (!hb) continue;
+      const db = hb[1], s = da + db, gap = Math.abs(da - db);
+      if (!best || s < best.s || (s === best.s && gap < best.gap)) best = { c, da, db, s, gap };
+    }
+    if (!best) return null;
+    const upIds = []; for (let c = best.c; c; c = A.get(c)[0]) upIds.unshift(c); // a … 共通の祖先
+    const downIds = []; for (let c = best.c; c; c = B.get(c)[0]) downIds.push(c); // 共通の祖先 … b
+    const steps = [{ id: a, label: '', dir: '' }];
+    for (let i = 1; i < upIds.length; i++) steps.push({ id: upIds[i], label: upName('biological', upIds[i]), dir: 'up' });
+    for (let i = 1; i < downIds.length; i++) steps.push({ id: downIds[i], label: downName('biological', downIds[i]), dir: 'down' });
+    return { mode: 'blood', steps, dist: best.s, ancestor: best.c, up: best.da, down: best.db };
+  }
+  // ランダムに1人：氏名空欄の親を除き、もう一方の人とは重ならない
+  function pickRandom(list, other, rnd = Math.random) {
+    const pool = list.filter(p => !p.unknown && p.id !== other);
+    return pool.length ? pool[Math.floor(rnd() * pool.length)].id : null;
+  }
+  return { edges, findAll, findBlood, pickRandom };
+}
+/* PATH-CORE END */
+const vPath = $('#v-path');
+let PC = null;
+const pc = () => PC || (PC = pathCore(P));
+const pathHash = () => `#/path/${encodeURIComponent(S.pathA || '')}/${encodeURIComponent(S.pathB || '')}${S.pathMode === 'blood' ? '/blood' : ''}`;
+let RANDOM_POOL = null;
+const randomPool = () => RANDOM_POOL || (RANDOM_POOL = DB.list.filter(p => !p.unknown));
+function pathSummary(r) {
+  const n = r.dist, A = P(S.pathA).name, B = P(S.pathB).name;
+  if (r.mode === 'all') return `<b>距離 ${n}</b>（親子・婚姻を1つずつ数えた関係の数）`;
+  const ca = P(r.ancestor).name;
+  let how;
+  if (r.up === 0) how = `${esc(B)}は${esc(A)}の${r.down}代下の子孫です`;
+  else if (r.down === 0) how = `${esc(B)}は${esc(A)}の${r.up}代上の祖先です`;
+  else how = `共通の祖先は<b>${esc(ca)}</b>（${esc(A)}から${r.up}代上、${esc(B)}から${r.down}代上）`;
+  return `<b>距離 ${n}</b>（血縁 ${n}親等）：${how}`;
 }
 function renderPath() {
+  const mode = S.pathMode === 'blood' ? 'blood' : 'all';
   const who = (id, slot) => {
     const p = id && P(id);
-    return `<button class="who" type="button" data-pick="${slot}">${p ? ph(p) : ''}<span>${p ? esc(p.name) : '人物を選ぶ'}<small>${slot === 'A' ? 'ここから' : 'ここまで'}</small></span></button>`;
+    return `<button class="who" type="button" data-pick="${slot}">${p ? ph(p) : ''}<span>${p ? esc(p.name) : '人物を選ぶ'}<small>${slot === 'A' ? 'ここから（A）' : 'ここまで（B）'}</small></span></button>`;
   };
-  const path = findPath(S.pathA, S.pathB);
   let chain = '';
-  if (S.pathA && S.pathB) {
-    chain = path ? `<div class="sum">${path.length - 1 < 10 ? `${path.length - 1}つ` : path.length - 1}の関係でつながっています</div>` + path.map((s, i) => {
-      const p = P(s.id);
-      return `${i ? `<div class="rel${s.lin ? ' lineage' : ''}">${esc(P(path[i - 1].id).name)}の${esc(s.label)}</div>` : ''}<a class="step" href="#/p/${encodeURIComponent(s.id)}">${ph(p)}<span><b>${esc(p.name)}</b><small>${esc(yrs(p))}${p.titles?.[0] ? '・' + esc(p.titles[0]) : ''}</small></span></a>`;
-    }).join('') : '<p class="empty">つながりが見つかりませんでした。</p>';
+  if (S.pathA && S.pathB && S.pathA === S.pathB) chain = '<p class="empty">同じ人物が選ばれています。もう一方を選び直してください。</p>';
+  else if (S.pathA && S.pathB) {
+    const r = mode === 'blood' ? pc().findBlood(S.pathA, S.pathB) : pc().findAll(S.pathA, S.pathB);
+    chain = r ? `<div class="sum">${pathSummary(r)}</div><ol class="steps">` + r.steps.map((s, i) => {
+      const p = P(s.id), ca = r.ancestor === s.id && r.up && r.down;
+      const rel = i ? `<div class="rel ${s.dir}"><span class="no">${i}</span>${esc(P(r.steps[i - 1].id).name)}の<b>${esc(s.label)}</b></div>` : '';
+      return `<li>${rel}<a class="step${ca ? ' ca' : ''}" href="#/p/${encodeURIComponent(s.id)}">${ph(p)}<span><b>${esc(p.name)}</b><small>${esc(yrs(p))}${p.titles?.[0] ? '・' + esc(p.titles[0]) : ''}</small>${ca ? '<em>共通の祖先</em>' : i === 0 ? '<em>A</em>' : i === r.steps.length - 1 ? '<em>B</em>' : ''}</span></a></li>`;
+    }).join('') + '</ol>'
+      : mode === 'blood' ? '<p class="empty">実の親子をたどる血縁のつながりは見つかりませんでした。「すべての関係」では、養子・猶子と婚姻もたどります。</p>'
+        : '<p class="empty">親子・婚姻の線ではつながりが見つかりませんでした。</p>';
   }
   vPath.innerHTML = `<h2>つながりを辿る</h2>
-  <p class="lead">2人を選ぶと、家系図の上で2人をつなぐ最短の道すじを表示します。親子・婚姻・兄弟姉妹・系譜の線をたどります。</p>
+  <p class="lead">2人を選ぶと、2人をつなぐ最短の道すじを、途中の人物を省かずにすべて表示します。親子（実子・養子・猶子）と婚姻を1つずつ数えた数が「距離」です。兄弟姉妹の線や系譜の中略は使いません。</p>
   <div class="pick">${who(S.pathA, 'A')}<span class="arrow">→</span>${who(S.pathB, 'B')}</div>
+  <div class="pathctl">
+    <div class="seg" role="group" aria-label="たどる関係">
+      <button type="button" data-mode="all" aria-pressed="${mode === 'all'}">すべての関係<small>実・養・猶の親子と婚姻</small></button>
+      <button type="button" data-mode="blood" aria-pressed="${mode === 'blood'}">血縁のみ<small>実の親子で共通の祖先へ</small></button>
+    </div>
+    <div class="rnd" role="group" aria-label="ランダムに選ぶ">
+      <button type="button" data-rnd="A">Aをランダム</button><button type="button" data-rnd="B">Bをランダム</button><button type="button" data-rnd="AB">両方ランダム</button>
+    </div>
+  </div>
   <div class="chain">${chain}</div>`;
 }
-vPath.addEventListener('click', e => { const b = e.target.closest('[data-pick]'); if (b) openPicker(b.dataset.pick); });
+vPath.addEventListener('click', e => {
+  const b = e.target.closest('[data-pick]'); if (b) { openPicker(b.dataset.pick); return; }
+  const m = e.target.closest('[data-mode]'); if (m) { S.pathMode = m.dataset.mode; location.hash = pathHash(); return; }
+  const r = e.target.closest('[data-rnd]');
+  if (r) {
+    const L = randomPool();
+    if (r.dataset.rnd !== 'B') S.pathA = pc().pickRandom(L, r.dataset.rnd === 'AB' ? null : S.pathB);
+    if (r.dataset.rnd !== 'A') S.pathB = pc().pickRandom(L, S.pathA);
+    location.hash = pathHash();
+  }
+});
 
 /* 人物選択ダイアログ */
 const picker = $('#picker'), pq = $('#pq'), plist = $('#plist');
@@ -899,7 +991,7 @@ plist.addEventListener('click', e => {
   const r = e.target.closest('[data-id]'); if (!r) return;
   if (pickSlot === 'A') S.pathA = r.dataset.id; else S.pathB = r.dataset.id;
   picker.hidden = true;
-  location.hash = `#/path/${encodeURIComponent(S.pathA || '')}/${encodeURIComponent(S.pathB || '')}`;
+  location.hash = pathHash();
 });
 $('#pclose').addEventListener('click', () => { picker.hidden = true; });
 picker.addEventListener('click', e => { if (e.target === picker) picker.hidden = true; });
@@ -1106,6 +1198,7 @@ function route() {
   if (parts[0] === 'path') {
     S.pathA = P(parts[1]) ? parts[1] : S.pathA || S.focus;
     S.pathB = P(parts[2]) ? parts[2] : S.pathB;
+    S.pathMode = parts[3] === 'blood' ? 'blood' : 'all';
     show('path'); renderPath(); return;
   }
   if (parts[0] === 'a') {
