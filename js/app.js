@@ -1168,7 +1168,7 @@ const VIEWS = [
   ['zukan', '図鑑', '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>'],
   ['path', 'つながり', '<circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M7.5 6H14a3 3 0 010 6H10a3 3 0 000 6h6.5"/>'],
 ];
-const hrefOf = v => (v === 'top' ? '#/' : v === 'tree' ? `#/p/${encodeURIComponent(S.focus || '')}` : v === 'anc' ? `#/a/${encodeURIComponent(S.anc || S.focus || '')}` : v === 'zukan' ? '#/zukan' : `#/path/${encodeURIComponent(S.pathA || '')}/${encodeURIComponent(S.pathB || '')}`);
+const hrefOf = v => (v === 'top' ? '#/' : v === 'tree' ? `#/p/${encodeURIComponent(S.focus || '')}` : v === 'anc' ? `#/a/${encodeURIComponent(S.anc || S.focus || '')}` : v === 'zukan' ? '#/zukan' : S.pathA || S.pathB ? `#/path/${encodeURIComponent(S.pathA || '')}/${encodeURIComponent(S.pathB || '')}` : '#/path'); // 両欄とも空なら引数なしにして、表示中の人物から始める（TCBPATHBLANK）
 function renderNav() {
   $('#botnav').innerHTML = VIEWS.map(([v, l, i]) => `<a href="${hrefOf(v)}" data-v="${v}" ${S.view === v ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${i}</svg>${l}</a>`).join('');
   $('#topnav').innerHTML = VIEWS.map(([v, l]) => `<a href="${hrefOf(v)}" data-v="${v}" ${S.view === v ? 'aria-current="page"' : ''}>${l}</a>`).join('');
@@ -1185,7 +1185,21 @@ function show(v) {
   renderNav();
   return was !== v;
 }
+/* 統合した旧ID（TCBMERGELINK）：旧リンクの人物IDを現IDにしたハッシュを返す。#/p・#/l・#/a は1つ目、#/path は1つ目と2つ目の引数。空の引数と /blood はそのまま。変わらなければ null */
+function mergedHash(hash, map) {
+  const raw = hash.replace(/^#\/?/, '').split('/');
+  const at = raw[0] === 'path' ? [1, 2] : ['p', 'l', 'a'].includes(raw[0]) ? [1] : [];
+  let changed = false;
+  for (const i of at) {
+    if (!raw[i]) continue;
+    let id; try { id = decodeURIComponent(raw[i]); } catch { id = raw[i]; }
+    const to = map.get(id);
+    if (to) { raw[i] = encodeURIComponent(to); changed = true; }
+  }
+  return changed ? '#/' + raw.join('/') : null;
+}
 function route() {
+  if (DB.merged?.size) { const h = mergedHash(location.hash, DB.merged); if (h) { location.replace(h); return; } } // 統合した旧IDの旧リンクは現IDで開く
   const parts = location.hash.replace(/^#\/?/, '').split('/').map(s => { try { return decodeURIComponent(s); } catch { return s; } });
   for (const x of document.querySelectorAll('.cand-note')) x.remove(); // 未接続の候補の説明は、その旧リンクの間だけ出す（T1375）
   const wasDirect = !!S.direct, inspected=S.inspect;
@@ -1196,8 +1210,9 @@ function route() {
   if (!KNOWN.includes(parts[0])) { show('top'); renderTop(); vTop.scrollTop = 0; document.title = '日本史 大家系図図鑑'; return; }
   if (parts[0] === 'zukan') { show('zukan'); renderZukan(); vZukan.scrollTop = 0; return; }
   if (parts[0] === 'path') {
-    S.pathA = P(parts[1]) ? parts[1] : S.pathA || S.focus;
-    S.pathB = P(parts[2]) ? parts[2] : S.pathB;
+    // 引数のある空欄（#/path//B、#/path/A//blood など）はその欄の選択を外す（TCBPATHBLANK）。引数なしの #/path は前の選択か表示中の人物を使う
+    S.pathA = P(parts[1]) ? parts[1] : parts.length > 1 && parts[1] === '' ? null : S.pathA || S.focus;
+    S.pathB = P(parts[2]) ? parts[2] : parts.length > 2 && parts[2] === '' ? null : S.pathB;
     S.pathMode = parts[3] === 'blood' ? 'blood' : 'all';
     show('path'); renderPath(); return;
   }
@@ -1268,6 +1283,7 @@ const shardOf = id => { let h = 0x811c9dc5; for (let i = 0; i < id.length; i++) 
 function loadIndex(j) {
   DB.source = j.source; DB.shards = j.shards; DB.stats = j.stats; DB.provisional = !!j.provisional; DB.edition = j.edition || ''; DB.clans = j.clans || [];
   DB.cand = new Map((j.candidates || []).map(c => [c.i, c])); // 未接続の候補（T1375）：家系図の外。旧リンクで開くと候補と表示する
+  DB.merged = new Map(Object.entries(j.merged || {})); // 統合した旧ID → 現ID（TCBMERGELINK）
   const yv = v => (v ? { year: v[0], approx: !!v[1] } : null);
   const list = j.people.map(e => ({
     id: e.i, name: e.n, kana: e.k, gender: e.g === 'm' ? 'male' : e.g === 'f' ? 'female' : 'unknown',
