@@ -633,8 +633,9 @@ function closeSheet() {
 sheetBtn.addEventListener('click', openSheet);
 addEventListener('keydown', e => { if (e.key === 'Escape' && !e.target.closest?.('input') && (sheet.classList.contains('open') || layoutMode() === 'desk') && !document.body.classList.contains('sheet-off') && S.view === 'tree') closeSheet(); });
 const DISP_FIELD = { birth: '生年', death: '没年', identity: '人物', titles: '肩書', summary: '概要' };
-function relChip(q, label, l, owner) {
-  const r = owner?.rn?.[q.id];
+function relChip(q, label, l, owner, dir) {
+  // T1454：同じ人への線が2本以上あるときは向き・種別ごとの注（rk）を使う
+  const r = (dir && l && owner?.rk?.[dir + ':' + q.id + '|' + l.kind + (l.d ? '|d' : '')]) || owner?.rn?.[q.id];
   const note = r?.note ? `・${esc(r.note)}` : '';
   const src = r?.src?.length ? `・典拠：${r.src.map(esc).join('、')}` : '';
   return `<a href="#/p/${encodeURIComponent(q.id)}" class="${l?.d ? 'd' : ''}">${ph(q)}<span>${esc(q.name)}<small>${esc(label)}${l?.d ? '（別の伝え）' : ''}${note}${src}</small></span></a>`;
@@ -660,17 +661,17 @@ function renderSheet() {
   const grp = (title, chips, extra = '') => { if (chips.length || extra) fam.push(`<div class="relg"><h4>${title}</h4>${chips.length ? `<div class="rels">${chips.join('')}</div>` : ''}${extra}</div>`); };
   const ups = parentsOf(p), downs = childrenOf(p);
   const allUps = [...(p.up || [])];
-  grp('父母', bioParents(p).map(l => relChip(P(l.id), upLabel(P(l.id), l), l, p)), slotLine(p, 'father') + slotLine(p, 'mother'));
-  grp('別の伝えの親（主に採らない説）', altParents(p).map(l => relChip(P(l.id), upLabel(P(l.id), l), l, p)));
-  grp('養父母・猶父母', allUps.filter(l => l.kind === 'adoptive' || l.kind === 'yushi').map(l => relChip(P(l.id), upLabel(P(l.id), l), l, p)));
+  grp('父母', bioParents(p).map(l => relChip(P(l.id), upLabel(P(l.id), l), l, p, 'u')), slotLine(p, 'father') + slotLine(p, 'mother'));
+  grp('別の伝えの親（主に採らない説）', altParents(p).map(l => relChip(P(l.id), upLabel(P(l.id), l), l, p, 'u')));
+  grp('養父母・猶父母', allUps.filter(l => l.kind === 'adoptive' || l.kind === 'yushi').map(l => relChip(P(l.id), upLabel(P(l.id), l), l, p, 'u')));
   grp('系譜上の祖先', allUps.filter(l => l.kind === 'lineage').map(l => relChip(P(l.id), upLabel(P(l.id), l), l, p)));
   const sps = spousesOf(p);
   grp('配偶者', sps.map(l => relChip(P(l.id), l.kind === 'secondary' ? '配偶者（側室など）' : '配偶者', l, p)),
     sps.length ? `<div class="sfam">実家を遡る：${sps.map(l => `<a href="#/a/${encodeURIComponent(l.id)}">${esc(P(l.id).name)}の父母へ</a>`).join('')}</div>` : '');
-  grp('兄弟姉妹', siblingsOf(p).map(s => relChip(P(s.id), siblingLabel(p, P(s.id), s), s, p)));
+  grp('兄弟姉妹', siblingsOf(p).map(s => relChip(P(s.id), siblingLabel(p, P(s.id), s), s, s.explicit ? p : null)));
   const allDowns = [...(p.down || [])].sort((a, b) => byBirth(P(a.id), P(b.id)));
-  grp('子', allDowns.filter(l => l.kind === 'biological').map(l => relChip(P(l.id), downLabel(l), l, p)));
-  grp('養子・猶子', allDowns.filter(l => l.kind === 'adoptive' || l.kind === 'yushi').map(l => relChip(P(l.id), downLabel(l), l, p)));
+  grp('子', allDowns.filter(l => l.kind === 'biological').map(l => relChip(P(l.id), downLabel(l), l, p, 'w')));
+  grp('養子・猶子', allDowns.filter(l => l.kind === 'adoptive' || l.kind === 'yushi').map(l => relChip(P(l.id), downLabel(l), l, p, 'w')));
   grp('系譜上の子孫', allDowns.filter(l => l.kind === 'lineage').map(l => relChip(P(l.id), downLabel(l), l, p)));
   void ups; void downs;
 
