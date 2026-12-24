@@ -10,7 +10,7 @@ const LIM = { sib: 6, sp: 4, kid: 8, gk: 4 };
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const DB = { people: new Map(), list: [], source: '', shards: 1, stats: null, provisional: false, edition: '', clans: [] };
-const S = { view: null, focus: null, expanded: new Set(), pathA: null, pathB: null, pathMode: 'all', zEra: 'all', zClan: 'all', zSort: 'era', zLimit: 240, q: '', tEra: null, tClan: null, tq: '', rendered: false, anc: null, ancOpen: new Set(), zoom: 1, keep: null };
+const S = { view: null, focus: null, expanded: new Set(), pathA: null, pathB: null, pathMode: 'all', zEra: 'all', zClan: 'all', zSort: 'era', zLimit: 240, q: '', tEra: null, tClan: null, tPh: null, tq: '', rendered: false, anc: null, ancOpen: new Set(), zoom: 1, keep: null };
 const P = id => DB.people.get(id);
 
 /* ───────── 表示用の小道具 ───────── */
@@ -1041,7 +1041,8 @@ const topPick = (list, n) => list.filter(p => !p.unknown).sort((a, b) => topScor
 const tcard = p => `<a class="card n" href="#/p/${encodeURIComponent(p.id)}">${ph(p, { tag: true })}<span class="nm">${esc(p.name)}</span><span class="yr">${esc(yrs(p))}</span></a>`;
 const clanBase = c => String(c || '').replace(/（.*$/, '');
 const doneIds = c => (c.ids || []).map(P).filter(p => p && !p.unknown);
-const doneClan = name => (DB.clans || []).find(c => clanBase(c.clan) === name && c.ids);
+// 完成した氏族は「名前＋期」で引く（T1592UI）。同じ名の家が別の期にもあるとき（第6期 井伊氏 15人と第7期 137人など）、名前だけで引くと最初の期に固定され、札の人数は後の期で上書きされた
+const doneClan = (name, ph) => (DB.clans || []).find(c => clanBase(c.clan) === name && c.ids && (!ph || c.phase === ph));
 // 期の名前（企画書 §5「第2期以降」）。トップの「氏族から選ぶ」で、完成した氏族を期ごとにまとめる（T966）
 const PHASE_NAME = { '第2期': '古代主要氏族', '第3期': '藤原氏・公家', '第4期': '源氏・平氏', '第5期': '鎌倉・室町武家', '第6期': '戦国・安土桃山', '第7期': '江戸', '第8期': '未接続の人物・独立した家系', '第9期': '明治以後の皇室・近代以降', '第10期': '海外' };
 const phaseNo = ph => +(String(ph || '').match(/\d+/) || [99])[0];
@@ -1054,18 +1055,19 @@ function topClans() {
   for (const p of DB.list) if (!p.unknown && !TOP_SKIP_CLAN.has(p.clan)) cnt.set(p.clan, (cnt.get(p.clan) || 0) + 1);
   const done = new Map((DB.clans || []).map(c => [clanBase(c.clan), c]));
   // 完成した氏族は、氏族表の構成員（ids）で数える。データの氏族名が家ごとに違う人も含めるため
-  const tile = c => ({ clan: c, n: done.get(c)?.ids ? doneIds(done.get(c)).length : cnt.get(c) || 0, done: c === '皇室' ? (DB.edition ? `${DB.edition} 完成` : '') : done.has(c) ? `${done.get(c).phase || ''} 完成`.trim() : '' });
-  const main = [...new Set(['皇室', ...[...cnt].sort((a, b) => b[1] - a[1]).map(c => c[0])])].filter(c => cnt.has(c) && (c === '皇室' || !done.has(c))).slice(0, TOP_MAIN).map(tile);
+  // ph を渡すと、その期の氏族表で数える（期ごとの札。同じ名の家が別の期にあっても混ざらない）
+  const tile = (c, ph) => { const d = ph ? doneClan(c, ph) : done.get(c); return { clan: c, ph: ph || '', n: d?.ids ? doneIds(d).length : cnt.get(c) || 0, done: c === '皇室' ? (DB.edition ? `${DB.edition} 完成` : '') : d ? `${d.phase || ''} 完成`.trim() : '' }; };
+  const main = [...new Set(['皇室', ...[...cnt].sort((a, b) => b[1] - a[1]).map(c => c[0])])].filter(c => cnt.has(c) && (c === '皇室' || !done.has(c))).slice(0, TOP_MAIN).map(c => tile(c));
   const ph = new Map();
-  for (const c of DB.clans || []) { const k = c.phase || ''; if (!ph.has(k)) ph.set(k, []); const b = clanBase(c.clan); if (!ph.get(k).some(t => t.clan === b)) ph.get(k).push(tile(b)); }
+  for (const c of DB.clans || []) { const k = c.phase || ''; if (!ph.has(k)) ph.set(k, []); const b = clanBase(c.clan); if (!ph.get(k).some(t => t.clan === b)) ph.get(k).push(tile(b, k)); }
   const phases = [...ph].sort((a, b) => phaseNo(a[0]) - phaseNo(b[0])).map(([phase, tiles]) => ({ phase, name: PHASE_NAME[phase] || '', tiles }));
   return { main, phases };
 }
-const clanBtn = (c, small) => `<button type="button" data-tclan="${esc(c.clan)}" aria-pressed="${S.tClan === c.clan}"><b>${esc(c.clan === '皇室' ? '皇室（天皇家）' : c.clan)}</b><small>${c.n.toLocaleString('ja-JP')}人</small>${c.done && !small ? `<em>${esc(c.done)}</em>` : ''}</button>`;
+const clanBtn = (c, small) => `<button type="button" data-tclan="${esc(c.clan)}"${c.ph ? ` data-tph="${esc(c.ph)}"` : ''} aria-pressed="${S.tClan === c.clan && (S.tPh || '') === (c.ph || '')}"><b>${esc(c.clan === '皇室' ? '皇室（天皇家）' : c.clan)}</b><small>${c.n.toLocaleString('ja-JP')}人</small>${c.done && !small ? `<em>${esc(c.done)}</em>` : ''}</button>`;
 function topClanTiles() {
   const { main, phases } = topClans();
   // 開いておく期：いま選んでいる氏族のある期。なければ、いちばん新しい期
-  const sel = phases.findIndex(p => p.tiles.some(t => t.clan === S.tClan));
+  const sel = phases.findIndex(p => p.tiles.some(t => t.clan === S.tClan && t.ph === (S.tPh || '')));
   const openAt = sel >= 0 ? sel : phases.length - 1;
   return `<div class="tclans" role="group" aria-label="主な氏族を選ぶ">${main.map(c => clanBtn(c)).join('')}</div>
     ${phases.map((p, i) => `<details class="tphase"${i === openAt ? ' open' : ''}><summary><span>${esc(p.phase)}${p.name ? ` ${esc(p.name)}` : ''}</span><small>完成 ${p.tiles.length}氏族</small></summary>
@@ -1078,7 +1080,7 @@ function topEraPanel() {
 }
 function topClanPanel() {
   const c = S.tClan; if (!c) return '<p class="thint">氏族を選ぶと、主な人物が出ます。</p>';
-  const dc = doneClan(c);
+  const dc = doneClan(c, S.tPh);
   if (dc) { // 完成した氏族：氏族表の構成員を全員出す
     const all = doneIds(dc).sort(byBirth);
     return `<h3 class="tsub">${esc(dc.clan)}<small>${esc(dc.phase || '')} 完成・構成員${all.length}人</small></h3><div class="tgrid">${all.map(tcard).join('')}</div>`;
@@ -1151,8 +1153,11 @@ vTop.addEventListener('click', e => {
   if (er) { S.tEra = er.dataset.tera; vTop.querySelectorAll('[data-tera]').forEach(b => b.setAttribute('aria-pressed', b === er)); $('#tEraPanel').innerHTML = topEraPanel(); return; }
   const cl = e.target.closest('[data-tclan]');
   if (cl) {
-    S.tClan = S.tClan === cl.dataset.tclan ? null : cl.dataset.tclan;
-    vTop.querySelectorAll('[data-tclan]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tclan === S.tClan));
+    // 選んだ札は「名前＋期」で覚える（T1592UI）。主な氏族の札は期を持たない
+    const ph = cl.dataset.tph || '';
+    const same = S.tClan === cl.dataset.tclan && (S.tPh || '') === ph;
+    S.tClan = same ? null : cl.dataset.tclan; S.tPh = same ? null : ph || null;
+    vTop.querySelectorAll('[data-tclan]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tclan === S.tClan && (b.dataset.tph || '') === (S.tPh || '')));
     const pn = $('#tClanPanel'); pn.innerHTML = topClanPanel();
     if (S.tClan) pn.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     return;
