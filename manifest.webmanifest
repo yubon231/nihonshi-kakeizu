@@ -1,7 +1,7 @@
 {
-  "name": "日本史 大家系図図鑑",
-  "short_name": "大家系図",
-  "description": "日本史の人物を1つの家系図にまとめた図鑑",
+  "name": "日本史大図鑑",
+  "short_name": "日本史大図鑑",
+  "description": "日本史の人物の家系図・図鑑・つながりをまとめた日本史大図鑑",
   "lang": "ja",
   "start_url": "./",
   "scope": "./",

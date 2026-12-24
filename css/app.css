@@ -489,3 +489,72 @@ main{top:calc(var(--header) + var(--st) + var(--pv))}
 .cand-note dl{margin:8px 0 0;display:grid;grid-template-columns:auto 1fr;gap:4px 12px}
 .cand-note dt{font-weight:bold;white-space:nowrap}
 .cand-note dd{margin:0}
+
+/* ── トップの6つの入口（THOME6） ──
+ * 画面（main）の高さいっぱいに広げ、PC・スマホ縦横で原則スクロールなしで全部の入口が見える。
+ * 入りきらない（小さい画面・文字の拡大）ときは、入口の高さを中身に合わせて伸ばし、画面を縦にスクロールさせる（見切れさせない） */
+#v-top{padding:0}
+.thome{min-height:100%;display:flex;flex-direction:column;gap:clamp(10px,2.4vh,24px);padding:clamp(12px,3vh,34px) 16px clamp(12px,2.4vh,24px)}
+.thome .thero{padding:0;margin:0;border:0}
+.thome .thero h1{margin:0 0 6px;font-size:clamp(24px,min(7vw,5.2vh),40px)}
+.thome .tlead{margin:0 auto 12px;font-size:12.5px;line-height:1.7}
+.tentry{flex:1 0 auto;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:minmax(min-content,1fr);gap:10px;width:100%;max-width:980px;max-height:620px;margin:0 auto}
+.tent{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:5px;min-width:0;padding:12px 14px;border:1px solid var(--bd2);border-radius:14px;background:linear-gradient(160deg,#211a13,#16120d);color:var(--paper);text-decoration:none;text-align:left;font:inherit}
+.tent svg{width:28px;height:28px;flex:none;stroke:var(--gold2);fill:none;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.tent b{display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-family:var(--mincho);font-weight:600;font-size:17px;letter-spacing:.08em;color:var(--gold2);line-height:1.3}
+.tent b em{font-style:normal;font-family:var(--gothic);font-weight:400;font-size:10.5px;letter-spacing:0;color:var(--ink);background:var(--muted);border-radius:8px;padding:1px 7px}
+.tent span{font-size:12px;line-height:1.55;color:var(--paper2);overflow-wrap:anywhere}
+a.tent:hover,button.tent:hover{border-color:var(--gold)}
+a.tent:active,button.tent:active{background:#2c241b}
+.tent.soon{cursor:default;opacity:.62;border-style:dashed}
+.tent.soon svg{stroke:var(--muted)}.tent.soon b{color:var(--paper2)}
+.tentry{margin-block:auto}
+@media (min-width:700px){.tentry{grid-template-columns:repeat(3,minmax(0,1fr));max-height:440px}.tent{padding:16px 18px}.tent b{font-size:19px}.tent span{font-size:13px}}
+/* スマホ縦向き：絵を名前の左に置いて入口の高さを詰める（高さ 640px 前後の機種でも1画面に収める） */
+@media (max-width:699.98px){
+  .tent{display:grid;grid-template-columns:auto 1fr;align-items:center;align-content:center;column-gap:8px;row-gap:6px;padding:10px 12px}
+  .tent svg{width:24px;height:24px}
+  .tent span{grid-column:1/-1}
+}
+@media (max-width:699.98px) and (max-height:760px){
+  .thome{gap:10px;padding-top:12px}
+  .thome .tlead{margin-bottom:8px;font-size:12px}
+  .thome .tsearch input{height:40px}
+  .thome .tsearch>svg{top:11px}
+}
+/* スマホ横向き：見出しと検索を1行にし、入口は3列×2段にする */
+@media (orientation:landscape) and (max-height:520px) and (max-width:1100px){
+  .thome{gap:8px;padding:8px 14px 10px}
+  .thome .thero{display:flex;align-items:center;gap:14px;text-align:left}
+  .thome .thero h1{margin:0;font-size:20px;letter-spacing:.12em;white-space:nowrap}
+  .thome .tlead{display:none}
+  .thome .tsearch{flex:1;margin:0;padding:0}
+  .thome .tsearch>svg{left:14px;top:9px}
+  .thome .tsearch input{height:36px}
+  .thome .tsug{left:0;right:0;top:40px;max-height:calc(100vh - 120px)}
+  .tentry{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+  .tent{display:grid;grid-template-columns:auto 1fr;align-content:center;column-gap:10px;row-gap:2px;padding:8px 12px}
+  .tent svg{grid-row:span 2;width:24px;height:24px}
+  .tent b{font-size:15px}.tent span{font-size:11px;line-height:1.45}
+}
+/* 氏族から探す（THOME6）：旧トップの氏族の札と同じ見た目。PC では詳細の枠を出さず全幅 */
+#v-clan{padding:0 0 48px}
+#v-clan .tsec h2::before{content:none}
+#v-clan .tdone{margin:-4px 0 12px}
+@media (min-width:900px){body.v-clan main,body.v-clan .provis{right:0}}
+
+/* THOME6：低い縦長画面（320×640 など）でも6つの入口を1画面に収める。Codex の試案 work/THOME6PUB-compact.css を取り込み、上の「絵を名前の左に置く」並びに合わせた */
+@media (orientation:portrait) and (max-width:480px) and (max-height:790px) {
+  .thome{gap:8px;padding:8px 10px}
+  .thome .tlead{margin-bottom:6px;line-height:1.35}
+  .tentry{gap:7px}
+  .tent{padding:7px 9px;row-gap:3px}
+  .tent svg{width:22px;height:22px}
+  .tent b{font-size:16px;letter-spacing:.02em;gap:3px}
+  .tent span{line-height:1.4}
+}
+@media (orientation:portrait) and (max-width:480px) and (max-height:690px) {
+  .thome .tlead,.tent svg{display:none}
+  .tent{column-gap:0}
+  .tent b{font-size:15px}
+}

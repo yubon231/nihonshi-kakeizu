@@ -1,6 +1,8 @@
-/* 日本史 大家系図図鑑 — 画面の仕様は design/README.md、データ形式は work/data-format.md を参照 */
+/* 日本史大図鑑（仮称、旧名 日本史 大家系図図鑑） — 画面の仕様は design/README.md、データ形式は work/data-format.md を参照 */
 'use strict';
 (() => {
+// サイト名（仮称、THOME6）。名称は後で変えられるよう、ここ1か所にまとめる
+const SITE_NAME = '日本史大図鑑';
 const ERAS = ['神話', '古墳', '飛鳥', '奈良', '平安', '鎌倉', '南北朝', '室町', '戦国', '安土桃山', '江戸', '幕末'];
 const PR = { biological: 0, adoptive: 1, yushi: 2, lineage: 3 };
 const SZ = { f: { w: 116, h: 160 }, n: { w: 84, h: 120 }, s: { w: 62, h: 84 } };
@@ -649,7 +651,7 @@ function slotLine(p, key) {
 }
 function renderSheet() {
   const p = P(detailId()); if (!p) return;
-  document.title = `${p.name}｜日本史 大家系図図鑑`;
+  document.title = `${p.name}｜${SITE_NAME}`;
   if (!p.full) {
     const id = p.id;
     ensureDetail([id]).then(() => { if (detailId() === id) renderSheet(); }).catch(err => {
@@ -984,14 +986,18 @@ function openPicker(slot) {
   pickSlot = slot; pq.value = ''; picker.hidden = false; fillPicker(); setTimeout(() => pq.focus(), 30);
 }
 function fillPicker() {
-  const list = pq.value.trim() ? search(pq.value, 40) : [...DB.list].sort(byBirth).slice(0, 60);
+  // トップの入口（家系図・遡る）から開いたときは、代表的な人物を先に並べる（THOME6：個人を自動表示せず、人物選択から始める）
+  const head = pickSlot === 'tree' || pickSlot === 'anc' ? FEATURED.map(P).filter(p => p && !p.unknown) : [];
+  const list = pq.value.trim() ? search(pq.value, 40) : [...head, ...[...DB.list].filter(p => !p.unknown && !head.includes(p)).sort(byBirth)].slice(0, 60);
   plist.innerHTML = list.length ? list.map((p, i) => srow(p, i, -1)).join('') : '<p class="empty">該当する人物がいません。</p>';
 }
 pq.addEventListener('input', fillPicker);
 plist.addEventListener('click', e => {
   const r = e.target.closest('[data-id]'); if (!r) return;
-  if (pickSlot === 'A') S.pathA = r.dataset.id; else S.pathB = r.dataset.id;
   picker.hidden = true;
+  if (pickSlot === 'tree') { location.hash = '#/p/' + encodeURIComponent(r.dataset.id); return; }
+  if (pickSlot === 'anc') { location.hash = '#/a/' + encodeURIComponent(r.dataset.id); return; }
+  if (pickSlot === 'A') S.pathA = r.dataset.id; else S.pathB = r.dataset.id;
   location.hash = pathHash();
 });
 $('#pclose').addEventListener('click', () => { picker.hidden = true; });
@@ -1044,7 +1050,7 @@ const doneIds = c => (c.ids || []).map(P).filter(p => p && !p.unknown);
 // 完成した氏族は「名前＋期」で引く（T1592UI）。同じ名の家が別の期にもあるとき（第6期 井伊氏 15人と第7期 137人など）、名前だけで引くと最初の期に固定され、札の人数は後の期で上書きされた
 const doneClan = (name, ph) => (DB.clans || []).find(c => clanBase(c.clan) === name && c.ids && (!ph || c.phase === ph));
 // 期の名前（企画書 §5「第2期以降」）。トップの「氏族から選ぶ」で、完成した氏族を期ごとにまとめる（T966）
-const PHASE_NAME = { '第2期': '古代主要氏族', '第3期': '藤原氏・公家', '第4期': '源氏・平氏', '第5期': '鎌倉・室町武家', '第6期': '戦国・安土桃山', '第7期': '江戸', '第8期': '未接続の人物・独立した家系', '第9期': '明治以後の皇室・近代以降', '第10期': '海外' };
+const PHASE_NAME = { '第2期': '古代主要氏族', '第3期': '藤原氏・公家', '第4期': '源氏・平氏', '第5期': '鎌倉・室町武家', '第6期': '戦国・安土桃山', '第7期': '江戸', '第8期': '明治以降' }; // TCBPHASE89：第8期は明治以降。旧第9期（未接続の人物）と海外の予定の見出しは出さない（企画書 2026-12-24 の合意）
 const phaseNo = ph => +(String(ph || '').match(/\d+/) || [99])[0];
 const TOP_MAIN = 12; // 「主な氏族」の札の数（皇室を含む）。完成した氏族は数に入れず、期ごとのまとまりに全部出す
 // 札は2種類に分ける（T966）。旧版は「皇室・完成した氏族・人数の多い氏族」を21枚で切っていたので、完成した氏族が増えると大きい氏族が押し出された
@@ -1089,43 +1095,57 @@ function topClanPanel() {
   return `<h3 class="tsub">${esc(c === '皇室' ? '皇室（天皇家）' : c)}</h3><div class="tgrid">${topPick(list, 12).map(tcard).join('')}</div>
     <a class="btn tmore" href="#/zukan" data-zclan="${esc(c)}">${esc(c)}の全員を図鑑で見る（${list.length.toLocaleString('ja-JP')}人）</a>`;
 }
+/* トップ（THOME6、2026-12-24 合意）：6つの入口と短い説明。PC・スマホ縦横で、原則スクロールなしで全部の入口が見える。
+ * 入口の名前・説明・行き先はこの配列で変える・足す（並びもこの順）。soon は準備中で押せない。pick は人物を選んでから開く。
+ * 時代の一覧は図鑑、氏族の一覧は「氏族から探す」（#/clans）へ移した。 */
+const TOP_ICON = {
+  nenpyo: '<rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4M7 13h4M7 17h8"/>',
+  clans: '<path d="M12 3l8 4v2H4V7z"/><path d="M6 10v7M10 10v7M14 10v7M18 10v7M3 20h18"/>',
+};
+const TOP_ENTRIES = [
+  { key: 'tree', label: '家系図', desc: '人物を選び、親子・夫婦・兄弟を中心から広げて見る', pick: 'tree' },
+  { key: 'zukan', label: '人物図鑑', desc: '時代や氏族で絞り込み、収録した人物を一覧で探す', href: '#/zukan' },
+  { key: 'anc', label: '先祖を遡る', desc: '人物を選び、父母・祖父母から先祖を順にたどる', pick: 'anc' },
+  { key: 'path', label: '人物のつながり', desc: '2人を選び、親族のつながりを道筋で示す', href: '#/path' },
+  { key: 'nenpyo', label: '日本史年表', desc: '出来事を時代順に並べる年表', soon: true },
+  { key: 'clans', label: '氏族から探す', desc: '皇室・公家・武家などの家ごとに構成員を見る', href: '#/clans' },
+];
+const topIcon = k => (VIEWS.find(v => v[0] === k) || [])[2] || TOP_ICON[k] || '';
+const topEntry = t => {
+  const inner = `<svg viewBox="0 0 24 24" aria-hidden="true">${topIcon(t.key)}</svg><b>${esc(t.label)}${t.soon ? '<em>準備中</em>' : ''}</b><span>${esc(t.desc)}</span>`;
+  if (t.soon) return `<div class="tent soon" data-tent="${t.key}" aria-disabled="true">${inner}</div>`;
+  if (t.pick) return `<button type="button" class="tent" data-tent="${t.key}" data-tpick="${t.pick}">${inner}</button>`;
+  return `<a class="tent" data-tent="${t.key}" href="${t.href}"${t.key === 'zukan' ? ' data-zall' : ''}>${inner}</a>`;
+};
 function renderTop() {
-  const eras = ERAS.filter(e => DB.list.some(p => !p.unknown && (p.era || []).includes(e)));
-  if (!S.tEra || !eras.includes(S.tEra)) S.tEra = eras[0];
   const n = DB.list.filter(p => !p.unknown).length.toLocaleString('ja-JP');
-  const feat = FEATURED.map(P).filter(p => p && !p.unknown);
-  // 完成の一覧は期ごとの数にまとめる（氏族名を全部並べると長くなるため。T966）
-  const done = [DB.edition ? `${DB.edition}（天皇家）` : '', ...topClans().phases.map(p => `${p.phase}${p.name ? ` ${p.name}` : ''}（${p.tiles.length}氏族）`)].filter(Boolean);
-  vTop.innerHTML = `<div class="twrap">
+  vTop.innerHTML = `<div class="twrap thome">
   <section class="thero">
-    <p class="teye">NIHONSHI KAKEIZU</p>
-    <h1>日本史 大家系図図鑑</h1>
-    <p class="tlead">神話から幕末まで、${n}人を1つの家系図でつないでいます。時代・氏族・人物から選んで、家系図を開いてください。</p>
+    <h1>${esc(SITE_NAME)}</h1>
+    <p class="tlead">神話から幕末まで、${n}人の家系と人物を収録しています。</p>
     <div class="tsearch" role="search">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
       <input id="tq" type="search" placeholder="人物名・読み・別名で探す" autocomplete="off" enterkeyhint="search" aria-label="人物名・読み・別名で探す" value="${esc(S.tq || '')}">
       <div class="tsug" id="tsug" role="listbox"></div>
     </div>
-    ${done.length ? `<p class="tdone">完成：${done.map(esc).join('・')}</p>` : ''}
   </section>
-  <section class="tsec" aria-labelledby="th-era">
-    <h2 id="th-era"><span>壱</span>時代から選ぶ</h2>
-    <div class="chips tera" role="group" aria-label="時代を選ぶ">${eras.map(e => `<button type="button" data-tera="${e}" aria-pressed="${S.tEra === e}">${e}</button>`).join('')}</div>
-    <div id="tEraPanel">${topEraPanel()}</div>
-  </section>
+  <nav class="tentry" aria-label="機能を選ぶ">${TOP_ENTRIES.map(topEntry).join('')}</nav>
+</div>`;
+  fillTopSuggest();
+}
+/* 氏族から探す（THOME6）：旧トップの「氏族から選ぶ」をこの画面に移した。札・期ごとのまとまり・構成員の一覧は旧トップと同じ */
+const vClan = $('#v-clan') || (() => { const s = document.createElement('section'); s.className = 'view'; s.id = 'v-clan'; s.setAttribute('aria-label', '氏族から探す'); $('#main').append(s); return s; })();
+function renderClans() {
+  const done = [DB.edition ? `${DB.edition}（天皇家）` : '', ...topClans().phases.map(p => `${p.phase}${p.name ? ` ${p.name}` : ''}（${p.tiles.length}氏族）`)].filter(Boolean);
+  vClan.innerHTML = `<div class="twrap">
   <section class="tsec" aria-labelledby="th-clan">
-    <h2 id="th-clan"><span>弐</span>氏族から選ぶ</h2>
+    <h2 id="th-clan">氏族から探す</h2>
+    ${done.length ? `<p class="tdone">完成：${done.map(esc).join('・')}</p>` : ''}
     ${topClanTiles()}
     <div id="tClanPanel">${topClanPanel()}</div>
   </section>
-  <section class="tsec" aria-labelledby="th-ppl">
-    <h2 id="th-ppl"><span>参</span>人物から選ぶ</h2>
-    <div class="tgrid">${feat.map(tcard).join('')}</div>
-    <div class="trow"><a class="btn" href="#/zukan" data-zall>すべての人物を図鑑で見る</a></div>
-  </section>
-  <p class="tnote">人物を選ぶと、その人を中心にした家系図が開きます。画面下（PCでは上）の「トップ」で、いつでもこの画面に戻れます。</p>
+  <p class="tnote">人物を選ぶと、その人を中心にした家系図が開きます。</p>
 </div>`;
-  fillTopSuggest();
 }
 let tHits = [], tSel = 0;
 function fillTopSuggest() {
@@ -1147,7 +1167,8 @@ vTop.addEventListener('keydown', e => {
   else if (e.key === 'Escape') { $('#tsug').classList.remove('on'); e.target.blur(); }
 });
 vTop.addEventListener('mousedown', e => { if (e.target.closest('#tsug')) e.preventDefault(); });
-vTop.addEventListener('click', e => {
+function topClick(e) {
+  const tp = e.target.closest('[data-tpick]'); if (tp) { openPicker(tp.dataset.tpick); return; }
   const r = e.target.closest('#tsug [data-id]'); if (r) { S.tq = ''; location.hash = '#/p/' + encodeURIComponent(r.dataset.id); return; }
   const er = e.target.closest('[data-tera]');
   if (er) { S.tEra = er.dataset.tera; vTop.querySelectorAll('[data-tera]').forEach(b => b.setAttribute('aria-pressed', b === er)); $('#tEraPanel').innerHTML = topEraPanel(); return; }
@@ -1157,7 +1178,7 @@ vTop.addEventListener('click', e => {
     const ph = cl.dataset.tph || '';
     const same = S.tClan === cl.dataset.tclan && (S.tPh || '') === ph;
     S.tClan = same ? null : cl.dataset.tclan; S.tPh = same ? null : ph || null;
-    vTop.querySelectorAll('[data-tclan]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tclan === S.tClan && (b.dataset.tph || '') === (S.tPh || '')));
+    e.currentTarget.querySelectorAll('[data-tclan]').forEach(b => b.setAttribute('aria-pressed', b.dataset.tclan === S.tClan && (b.dataset.tph || '') === (S.tPh || '')));
     const pn = $('#tClanPanel'); pn.innerHTML = topClanPanel();
     if (S.tClan) pn.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     return;
@@ -1165,7 +1186,9 @@ vTop.addEventListener('click', e => {
   // 図鑑への導線：選んだ時代・氏族で絞り込んだ図鑑を開く
   const z = e.target.closest('[data-zera],[data-zclan],[data-zall]');
   if (z) { S.q = ''; S.zLimit = 240; S.zEra = z.dataset.zera || 'all'; S.zClan = z.dataset.zclan || 'all'; }
-});
+}
+vTop.addEventListener('click', topClick);
+vClan.addEventListener('click', topClick);
 
 const VIEWS = [
   ['top', 'トップ', '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h5v-6h4v6h5V10"/>'],
@@ -1182,10 +1205,11 @@ function renderNav() {
 function show(v) {
   const was = S.view; S.view = v;
   directUI();
-  for (const [k] of VIEWS) $('#v-' + k).classList.toggle('on', k === v);
+  for (const k of [...VIEWS.map(x => x[0]), 'clan']) $('#v-' + k).classList.toggle('on', k === v);
   $('#legend').hidden = v !== 'tree';
-  sheet.hidden = v === 'top' || (v !== 'tree' && layoutMode() !== 'desk');
+  sheet.hidden = v === 'top' || v === 'clan' || (v !== 'tree' && layoutMode() !== 'desk');
   document.body.classList.toggle('v-top', v === 'top');
+  document.body.classList.toggle('v-clan', v === 'clan');
   syncSheetUI();
   if (v !== 'zukan' && S.q) { S.q = ''; }
   renderNav();
@@ -1212,8 +1236,9 @@ function route() {
   S.direct = parts[0]==='l'; S.inspect=null;
   if(wasDirect && !S.direct && inspected && inspected!==S.focus) renderSheet();
   // トップ（#/）と、知らない画面名はトップを出す（T943）
-  const KNOWN = ['p', 'l', 'a', 'zukan', 'path'];
-  if (!KNOWN.includes(parts[0])) { show('top'); renderTop(); vTop.scrollTop = 0; document.title = '日本史 大家系図図鑑'; return; }
+  const KNOWN = ['p', 'l', 'a', 'zukan', 'path', 'clans'];
+  if (!KNOWN.includes(parts[0])) { show('top'); renderTop(); vTop.scrollTop = 0; document.title = SITE_NAME; return; }
+  if (parts[0] === 'clans') { show('clan'); renderClans(); vClan.scrollTop = 0; document.title = '氏族から探す｜' + SITE_NAME; return; }
   if (parts[0] === 'zukan') { show('zukan'); renderZukan(); vZukan.scrollTop = 0; return; }
   if (parts[0] === 'path') {
     // 引数のある空欄（#/path//B、#/path/A//blood など）はその欄の選択を外す（TCBPATHBLANK）。引数なしの #/path は前の選択か表示中の人物を使う
@@ -1256,7 +1281,7 @@ function showCandidate(id) {
   <p>この人物は以前の版で家系図に入っていましたが、つなぐ根拠が資料で確かめられないため、今は家系図に入れていません。人物の記録は残しています。</p>
   <dl><dt>理由</dt><dd>${esc(c.reason)}</dd><dt>戻す条件</dt><dd>${esc(c.restoreWhen)}</dd>${c.checked?.length ? `<dt>確かめた資料</dt><dd>${c.checked.map(esc).join('、')}</dd>` : ''}${src ? `<dt>以前の典拠</dt><dd>${src}</dd>` : ''}</dl>`;
   vTop.prepend(box);
-  document.title = c.n + '（未接続の候補）｜日本史 大家系図図鑑';
+  document.title = c.n + '（未接続の候補）｜' + SITE_NAME;
 }
 
 /* ───────── 起動 ───────── */
