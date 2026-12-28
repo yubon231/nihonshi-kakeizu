@@ -3,7 +3,7 @@
 (() => {
 // サイト名（仮称、THOME6）。名称は後で変えられるよう、ここ1か所にまとめる
 const SITE_NAME = '日本史大図鑑';
-const ERAS = ['神話', '古墳', '飛鳥', '奈良', '平安', '鎌倉', '南北朝', '室町', '戦国', '安土桃山', '江戸', '幕末'];
+const ERAS = ['神話', '古墳', '飛鳥', '奈良', '平安', '鎌倉', '南北朝', '室町', '戦国', '安土桃山', '江戸', '幕末', '明治', '大正', '昭和'];
 const PR = { biological: 0, adoptive: 1, yushi: 2, lineage: 3 };
 const SZ = { f: { w: 116, h: 160 }, n: { w: 84, h: 120 }, s: { w: 62, h: 84 } };
 const GAP = 14, SGAP = 30, VGAP = 58;
@@ -1122,7 +1122,7 @@ function renderTop() {
   vTop.innerHTML = `<div class="twrap thome">
   <section class="thero">
     <h1>${esc(SITE_NAME)}</h1>
-    <p class="tlead">神話から幕末まで、${n}人の家系と人物を収録しています。</p>
+    <p class="tlead">神話から近代まで、${n}人の家系と人物を収録しています。</p>
     <div class="tsearch" role="search">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
       <input id="tq" type="search" placeholder="人物名・読み・別名で探す" autocomplete="off" enterkeyhint="search" aria-label="人物名・読み・別名で探す" value="${esc(S.tq || '')}">
