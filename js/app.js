@@ -612,6 +612,7 @@ sheetBtn.type = 'button'; sheetBtn.id = 'sheetopen'; sheetBtn.className = 'sheet
 document.body.appendChild(sheetBtn);
 function syncSheetUI() {
   const mode = layoutMode(), tree = S.view === 'tree';
+  sheet.hidden = ['top', 'clan', 'zukan'].includes(S.view) || (!tree && mode !== 'desk');
   document.body.dataset.lay = mode;
   const off = mode === 'desk' ? document.body.classList.contains('sheet-off') : mode === 'side' ? !sheet.classList.contains('open') : false;
   sheetBtn.hidden = !(tree && off);
@@ -1207,7 +1208,7 @@ function show(v) {
   directUI();
   for (const k of [...VIEWS.map(x => x[0]), 'clan']) $('#v-' + k).classList.toggle('on', k === v);
   $('#legend').hidden = v !== 'tree';
-  sheet.hidden = v === 'top' || v === 'clan' || (v !== 'tree' && layoutMode() !== 'desk');
+  document.body.classList.toggle('v-zukan', v === 'zukan');
   document.body.classList.toggle('v-top', v === 'top');
   document.body.classList.toggle('v-clan', v === 'clan');
   syncSheetUI();
@@ -1298,7 +1299,6 @@ addEventListener('resize', () => {
     if (lastMode && mode !== lastMode && mode !== 'desk') document.body.classList.remove('sheet-off');
     if (lastMode && mode !== lastMode && mode === 'side') sheet.classList.remove('open'); // 横向きにしたら図を広く見せる
     lastMode = mode;
-    sheet.hidden = S.view === 'top' || (S.view !== 'tree' && mode !== 'desk');
     syncSheetUI();
     if (S.view === 'tree' && S.rendered) renderTree(false, keep);
   }, 150);
