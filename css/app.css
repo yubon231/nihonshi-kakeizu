@@ -156,6 +156,7 @@ ul.src small{color:var(--muted)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:16px 10px}
 .grid .card{position:static}
 .grid h3{grid-column:1/-1;margin:12px 0 0;font-family:var(--mincho);color:var(--gold2);font-size:15px;letter-spacing:.25em;border-bottom:1px solid var(--bd);padding-bottom:5px;font-weight:600}
+#v-zukan .grid > .empty{grid-column:1 / -1}
 .empty{color:var(--muted);font-size:13px;padding:30px 0;text-align:center}
 
 /* ── path ── */
