@@ -542,7 +542,8 @@ a.tent:active,button.tent:active{background:#2c241b}
 #v-clan .tsec h2::before{content:none}
 #v-clan .tdone{margin:-4px 0 12px}
 @media (min-width:900px){
-  body.v-clan main,body.v-clan .provis,body.v-zukan main,body.v-zukan .provis{right:0}
+  body.v-clan main,body.v-clan .provis,body.v-zukan main,body.v-zukan .provis,
+  body.v-path main,body.v-path .provis{right:0}
   #v-zukan .chips{flex-wrap:wrap}
 }
 

@@ -612,7 +612,7 @@ sheetBtn.type = 'button'; sheetBtn.id = 'sheetopen'; sheetBtn.className = 'sheet
 document.body.appendChild(sheetBtn);
 function syncSheetUI() {
   const mode = layoutMode(), tree = S.view === 'tree';
-  sheet.hidden = ['top', 'clan', 'zukan'].includes(S.view) || (!tree && mode !== 'desk');
+  sheet.hidden = !tree && !(S.view === 'anc' && mode === 'desk');
   document.body.dataset.lay = mode;
   const off = mode === 'desk' ? document.body.classList.contains('sheet-off') : mode === 'side' ? !sheet.classList.contains('open') : false;
   sheetBtn.hidden = !(tree && off);
@@ -652,7 +652,7 @@ function slotLine(p, key) {
 }
 function renderSheet() {
   const p = P(detailId()); if (!p) return;
-  document.title = `${p.name}｜${SITE_NAME}`;
+  if (S.view === 'tree') document.title = `${p.name}｜${SITE_NAME}`;
   if (!p.full) {
     const id = p.id;
     ensureDetail([id]).then(() => { if (detailId() === id) renderSheet(); }).catch(err => {
@@ -728,8 +728,17 @@ sheet.addEventListener('click', e => {
 
 /* ───────── 図鑑 ───────── */
 const vZukan = $('#v-zukan');
-function renderZukan() {
-  const eraOf = p => (p.era || [])[0] || '不明';
+// 一覧から人物へ移動する直前に、今の履歴項目にだけ表示条件と位置を保存する。
+function rememberZukan() {
+  if (S.view !== 'zukan' || location.hash !== '#/zukan') return;
+  const {zEra, zClan, zSort, zLimit, q} = S;
+  history.replaceState({...history.state, zukan: {
+    filters: {zEra, zClan, zSort, zLimit, q}, top: vZukan.scrollTop,
+    left: vZukan.querySelector('.chips').scrollLeft
+  }}, '');
+}
+function renderZukan(left = vZukan.querySelector('.chips')?.scrollLeft || 0) {
+  const eraOf = p => S.zEra === 'all' ? ((p.era || [])[0] || '不明') : S.zEra;
   const eras = ERAS.filter(e => DB.list.some(p => (p.era || []).includes(e)));
   const clanCount = new Map();
   DB.list.forEach(p => clanCount.set(p.clan, (clanCount.get(p.clan) || 0) + 1));
@@ -758,8 +767,17 @@ function renderZukan() {
     <span class="count">${list.length}人${S.q ? `（「${esc(S.q)}」で検索中）` : ''}</span>
   </div>
   <div class="grid">${body}</div>`;
+  const chips = vZukan.querySelector('.chips');
+  chips.scrollLeft = left;
+  const selected = chips.querySelector('[aria-pressed=true]');
+  if (selected) {
+    const box = chips.getBoundingClientRect(), button = selected.getBoundingClientRect();
+    if (button.left < box.left || button.right > box.right)
+      chips.scrollLeft += button.left - box.left + (button.width - box.width) / 2;
+  }
 }
 vZukan.addEventListener('click', e => {
+  if (e.target.closest('a.card')) rememberZukan();
   if (e.target.closest('[data-zmore]')) { S.zLimit += 480; const top = vZukan.scrollTop; renderZukan(); vZukan.scrollTop = top; return; }
   const b = e.target.closest('[data-era]'); if (b) { S.zEra = b.dataset.era; S.zLimit = 240; renderZukan(); }
 });
@@ -969,7 +987,7 @@ function renderPath() {
   <div class="chain">${chain}</div>`;
 }
 vPath.addEventListener('click', e => {
-  const b = e.target.closest('[data-pick]'); if (b) { openPicker(b.dataset.pick); return; }
+  const b = e.target.closest('[data-pick]'); if (b) { openPicker(b.dataset.pick, b); return; }
   const m = e.target.closest('[data-mode]'); if (m) { S.pathMode = m.dataset.mode; location.hash = pathHash(); return; }
   const r = e.target.closest('[data-rnd]');
   if (r) {
@@ -982,9 +1000,16 @@ vPath.addEventListener('click', e => {
 
 /* 人物選択ダイアログ */
 const picker = $('#picker'), pq = $('#pq'), plist = $('#plist');
-let pickSlot = null;
-function openPicker(slot) {
-  pickSlot = slot; pq.value = ''; picker.hidden = false; fillPicker(); setTimeout(() => pq.focus(), 30);
+let pickSlot = null, pickerTrigger = null;
+function openPicker(slot, trigger) {
+  pickerTrigger = trigger;
+  pickSlot = slot; pq.value = ''; picker.hidden = false; fillPicker();
+  setTimeout(() => { if (!picker.hidden) pq.focus(); }, 30);
+}
+function dismissPicker() {
+  picker.hidden = true;
+  pickerTrigger?.focus({preventScroll:true});
+  pickerTrigger = null;
 }
 function fillPicker() {
   // トップの入口（家系図・遡る）から開いたときは、代表的な人物を先に並べる（THOME6：個人を自動表示せず、人物選択から始める）
@@ -1001,8 +1026,13 @@ plist.addEventListener('click', e => {
   if (pickSlot === 'A') S.pathA = r.dataset.id; else S.pathB = r.dataset.id;
   location.hash = pathHash();
 });
-$('#pclose').addEventListener('click', () => { picker.hidden = true; });
-picker.addEventListener('click', e => { if (e.target === picker) picker.hidden = true; });
+$('#pclose').addEventListener('click', dismissPicker);
+picker.addEventListener('click', e => { if (e.target === picker) dismissPicker(); });
+document.addEventListener('keydown', e => {
+  if (!picker.hidden && e.key === 'Escape' && !e.isComposing) {
+    e.preventDefault(); e.stopPropagation(); dismissPicker();
+  }
+}, true);
 
 /* ───────── ヘッダーの検索 ───────── */
 const q = $('#q'), sug = $('#suggest');
@@ -1013,7 +1043,7 @@ function fillSuggest() {
   sug.innerHTML = hits.map((p, i) => srow(p, i, sel)).join('');
   sug.classList.toggle('on', hits.length > 0 && document.activeElement === q);
 }
-function goPerson(id) { q.value = ''; S.q = ''; sug.classList.remove('on'); q.blur(); location.hash = '#/p/' + encodeURIComponent(id); }
+function goPerson(id) { rememberZukan(); q.value = ''; S.q = ''; sug.classList.remove('on'); q.blur(); location.hash = '#/p/' + encodeURIComponent(id); }
 q.addEventListener('input', () => {
   fillSuggest();
   if (S.view === 'zukan') { S.q = q.value.trim(); renderZukan(); }
@@ -1169,7 +1199,7 @@ vTop.addEventListener('keydown', e => {
 });
 vTop.addEventListener('mousedown', e => { if (e.target.closest('#tsug')) e.preventDefault(); });
 function topClick(e) {
-  const tp = e.target.closest('[data-tpick]'); if (tp) { openPicker(tp.dataset.tpick); return; }
+  const tp = e.target.closest('[data-tpick]'); if (tp) { openPicker(tp.dataset.tpick, tp); return; }
   const r = e.target.closest('#tsug [data-id]'); if (r) { S.tq = ''; location.hash = '#/p/' + encodeURIComponent(r.dataset.id); return; }
   const er = e.target.closest('[data-tera]');
   if (er) { S.tEra = er.dataset.tera; vTop.querySelectorAll('[data-tera]').forEach(b => b.setAttribute('aria-pressed', b === er)); $('#tEraPanel').innerHTML = topEraPanel(); return; }
@@ -1199,6 +1229,15 @@ const VIEWS = [
   ['path', 'つながり', '<circle cx="5" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/><path d="M7.5 6H14a3 3 0 010 6H10a3 3 0 000 6h6.5"/>'],
 ];
 const hrefOf = v => (v === 'top' ? '#/' : v === 'tree' ? `#/p/${encodeURIComponent(S.focus || '')}` : v === 'anc' ? `#/a/${encodeURIComponent(S.anc || S.focus || '')}` : v === 'zukan' ? '#/zukan' : S.pathA || S.pathB ? `#/path/${encodeURIComponent(S.pathA || '')}/${encodeURIComponent(S.pathB || '')}` : '#/path'); // 両欄とも空なら引数なしにして、表示中の人物から始める（TCBPATHBLANK）
+for (const nav of [$('#topnav'), $('#botnav')]) nav.addEventListener('click', e => {
+  const link = e.target.closest('a[data-v]');
+  if (!link || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey || e.button !== 0) return;
+  const v = link.dataset.v;
+  if ((v === 'tree' && !S.focus) || (v === 'anc' && !S.anc && !S.focus)) {
+    e.preventDefault();
+    openPicker(v, link);
+  } else if (v !== 'zukan') rememberZukan();
+});
 function renderNav() {
   $('#botnav').innerHTML = VIEWS.map(([v, l, i]) => `<a href="${hrefOf(v)}" data-v="${v}" ${S.view === v ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true">${i}</svg>${l}</a>`).join('');
   $('#topnav').innerHTML = VIEWS.map(([v, l]) => `<a href="${hrefOf(v)}" data-v="${v}" ${S.view === v ? 'aria-current="page"' : ''}>${l}</a>`).join('');
@@ -1209,10 +1248,11 @@ function show(v) {
   for (const k of [...VIEWS.map(x => x[0]), 'clan']) $('#v-' + k).classList.toggle('on', k === v);
   $('#legend').hidden = v !== 'tree';
   document.body.classList.toggle('v-zukan', v === 'zukan');
+  document.body.classList.toggle('v-path', v === 'path');
   document.body.classList.toggle('v-top', v === 'top');
   document.body.classList.toggle('v-clan', v === 'clan');
   syncSheetUI();
-  if (v !== 'zukan' && S.q) { S.q = ''; }
+  if (v !== 'zukan' && S.q) { S.q = ''; q.value = ''; }
   renderNav();
   return was !== v;
 }
@@ -1240,13 +1280,21 @@ function route() {
   const KNOWN = ['p', 'l', 'a', 'zukan', 'path', 'clans'];
   if (!KNOWN.includes(parts[0])) { show('top'); renderTop(); vTop.scrollTop = 0; document.title = SITE_NAME; return; }
   if (parts[0] === 'clans') { show('clan'); renderClans(); vClan.scrollTop = 0; document.title = '氏族から探す｜' + SITE_NAME; return; }
-  if (parts[0] === 'zukan') { show('zukan'); renderZukan(); vZukan.scrollTop = 0; return; }
+  if (parts[0] === 'zukan') {
+    const saved = history.state?.zukan;
+    if (saved) Object.assign(S, saved.filters);
+    q.value = S.q;
+    show('zukan'); renderZukan(saved?.left || 0);
+    vZukan.scrollTop = saved?.top || 0;
+    document.title = '人物図鑑｜' + SITE_NAME;
+    return;
+  }
   if (parts[0] === 'path') {
     // 引数のある空欄（#/path//B、#/path/A//blood など）はその欄の選択を外す（TCBPATHBLANK）。引数なしの #/path は前の選択か表示中の人物を使う
     S.pathA = P(parts[1]) ? parts[1] : parts.length > 1 && parts[1] === '' ? null : S.pathA || S.focus;
     S.pathB = P(parts[2]) ? parts[2] : parts.length > 2 && parts[2] === '' ? null : S.pathB;
     S.pathMode = parts[3] === 'blood' ? 'blood' : 'all';
-    show('path'); renderPath(); return;
+    show('path'); renderPath(); document.title = '人物のつながり｜' + SITE_NAME; return;
   }
   if (parts[0] === 'a') {
     const id = P(parts[1]) ? parts[1] : S.anc || S.focus;
@@ -1256,8 +1304,9 @@ function route() {
       S.ancOpen = new Set([id, ...bioParents(P(id)).map(l => ancKey(id, l.id))]);
       vAnc.scrollTop = 0; vAnc.scrollLeft = 0;
     }
-    show('anc'); renderAnc();
-    if (S.focus !== id) { S.focus = id; S.rendered = false; renderSheet(); }
+    if (S.focus !== id) { S.focus = id; S.rendered = false; }
+    show('anc'); renderAnc(); renderSheet();
+    document.title = P(id).name + 'の先祖を遡る｜' + SITE_NAME;
     return;
   }
   if (['p', 'l', 'a'].includes(parts[0]) && !P(parts[1]) && DB.cand?.has(parts[1])) { showCandidate(parts[1]); return; }
@@ -1266,6 +1315,7 @@ function route() {
   const changed = id !== S.focus || !S.rendered || wasDirect!==S.direct || !!inspected;
   S.focus = id;
   const viewChanged = show('tree');
+  document.title = P(id).name + '｜' + SITE_NAME;
   renderTree(changed && S.rendered && !viewChanged && !wasDirect);
   if (changed || !sheet.innerHTML) renderSheet();
 }
