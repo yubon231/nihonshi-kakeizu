@@ -51,8 +51,35 @@ main{position:fixed;left:0;right:0;top:calc(var(--header) + var(--st));bottom:ca
 .loading[hidden]{display:none}
 
 /* ── tree ── */
-#v-tree{scrollbar-width:none;padding-bottom:var(--peek)}
-#v-tree::-webkit-scrollbar{display:none}
+#v-tree,.sbody{overscroll-behavior:contain}
+#v-tree{overflow-anchor:none}
+#direct-home[hidden]{display:none}
+#v-tree #stage{overflow:clip;user-select:none;-webkit-user-select:none}
+@media (hover:hover) and (pointer:fine){
+  #v-tree{overflow:scroll;cursor:grab}
+  #v-tree.dragging,#v-tree.dragging *{cursor:grabbing}
+  #v-tree::-webkit-scrollbar{width:12px;height:12px}
+  #v-tree::-webkit-scrollbar-track,#v-tree::-webkit-scrollbar-corner{background:#17130f}
+  #v-tree::-webkit-scrollbar-thumb{background:var(--bd3);min-width:48px;min-height:48px;border-radius:8px}
+  #v-tree::-webkit-scrollbar-thumb:hover{background:var(--gold)}
+  @supports not selector(::-webkit-scrollbar){#v-tree{scrollbar-color:var(--bd3) #17130f}}
+  body .zoombar{margin-right:12px;margin-bottom:12px}
+  body .legend{margin-bottom:12px}
+}
+body[data-lay="phone"] #v-tree{bottom:var(--peek)}
+body[data-lay="phone"] #sheet{transition:none}
+body[data-lay="phone"].half{--peek:calc((100dvh - var(--header) - var(--pv) - var(--nav) - var(--st) - var(--sb))/2)}
+body.half #sheet.open{height:var(--peek)}
+body.half .peek .ph{width:46px;height:46px}
+body[data-lay="phone"] #sheet.open .peek{gap:5px;padding:0 8px 8px}
+body[data-lay="phone"] #sheet.open .peek h2{font-size:16px}
+body[data-lay="phone"] #sheet.open .peek button{margin:0;font-size:12px;padding:8px 6px}
+body[data-lay="phone"] #sheet.open .peek [data-expand]{margin-left:auto}
+body.split #sheet.open{width:min(320px,44vw)}
+body.split main{right:min(320px,44vw)}
+body.split .zoombar{right:calc(min(320px,44vw) + 10px)}
+body.split .peek{padding-inline:6px;gap:5px}
+body.split .sclose{padding-inline:6px}
 #stage{position:relative}
 svg.lines{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
 .lines path,.legend .ln{fill:none;stroke:var(--line);stroke-width:1.6}
@@ -265,7 +292,7 @@ ul.src small{color:var(--muted)}
 #direct-panel p{color:var(--muted);font-size:12px;margin:4px 0 12px}
 .sbody .directlink{margin:4px 0 10px}
 #v-tree.direct{top:52px;bottom:var(--peek);padding-bottom:0;border-top:1px solid var(--bd);overflow-anchor:none}
-@media(min-width:900px){#v-tree.direct{bottom:0;scrollbar-width:thin}}
+@media(min-width:900px){#v-tree.direct{bottom:0}}
 .refcard span{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 body:has(#v-tree.direct) .sheetopen{top:calc(var(--header) + var(--st) + var(--pv) + 58px)}
 .direct #stage{overflow:clip;overflow-anchor:none}

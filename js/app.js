@@ -313,7 +313,9 @@ function sizeStage() {
   const z = S.zoom, cw = vTree.clientWidth, ch = vTree.clientHeight;
   const w = Z.W * z, h = Z.H * z;
   Z.ox = Math.max(0, (cw - w) / 2); Z.oy = Math.max(0, (ch - h) / 2);
-  stage.style.width = Math.max(w, cw) + 'px'; stage.style.height = Math.max(h, ch) + 'px';
+  // 縮小しても最下段を倍率ボタンより上まで動かせるようにする。
+  const extra = Math.max(0, 64 - (S.direct ? ch/2 : 64) * z);
+  stage.style.width = Math.max(w, cw) + 'px'; stage.style.height = Math.max(h + extra, ch) + 'px';
   const zin = stage.firstElementChild;
   if (zin) { zin.style.transform = `translate(${Z.ox}px,${Z.oy}px) scale(${z})`; }
   updZoomUI();
@@ -515,8 +517,8 @@ function renderTree(animate, keep) {
   const minX = Math.min(...ns.map(n => n.x - n.w / 2)), maxX = Math.max(...ns.map(n => n.x + n.w / 2));
   const cw = vTree.clientWidth, ch = vTree.clientHeight;
   const padX = Math.max(40, cw / 2 - 40), padY = 36;
-  const W = maxX - minX + padX * 2, H = Math.max(L.height + padY * 2, ch - 1);
-  const ox = padX - minX, oy = Math.max(padY, (H - L.height) / 2);
+  const W = maxX - minX + padX * 2, H = Math.max(L.height + padY + 64, ch - 1);
+  const ox = padX - minX, oy = Math.max(padY, (H - L.height - 28) / 2);
   ns.forEach(n => { n.x += ox; n.y += oy; n.left = n.x - n.w / 2; n.top = n.y; });
   Z.W = W; Z.H = H;
   stage.innerHTML = `<div class="zin" style="width:${W}px;height:${H}px"><svg class="lines" width="${W}" height="${H}" aria-hidden="true">${lines(L)}</svg>` + ns.map(cardHTML).join('') + '</div>';
@@ -535,7 +537,53 @@ function renderTree(animate, keep) {
     else el.animate([{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }], { duration: 420, easing: 'ease-out' });
   });
 }
+// バーはブラウザに任せ、図の上でだけマウスを追う。
+let pan = null, skipClick = false;
+function panOrigin(e) {
+  return {id:e.pointerId,x:e.clientX,y:e.clientY,left:vTree.scrollLeft,top:vTree.scrollTop};
+}
+stage.addEventListener('pointerdown', e => {
+  skipClick = false;
+  if (e.pointerType !== 'mouse' || e.button !== 0 || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+  pan = panOrigin(e);
+});
+stage.addEventListener('dragstart', e => e.preventDefault());
+window.addEventListener('pointermove', e => {
+  if (pan?.id !== e.pointerId) return;
+  if (!(e.buttons & 1)) return stopPan();
+  const dx=e.clientX-pan.x, dy=e.clientY-pan.y;
+  if (!pan.active) {
+    if (Math.hypot(dx,dy)<6) return;
+    stage.setPointerCapture(e.pointerId);
+    pan.active=true;
+    vTree.classList.add('dragging');
+  }
+  pan.last=e;
+  vTree.scrollTo(pan.left-dx,pan.top-dy);
+});
+function stopPan() {
+  if (!pan) return;
+  const {id,active}=pan;
+  pan=null;
+  if (active) {
+    skipClick=true;
+    setTimeout(()=>{skipClick=false;},0);
+    vTree.classList.remove('dragging');
+    if (stage.hasPointerCapture(id)) stage.releasePointerCapture(id);
+  }
+}
+for (const type of ['pointerup','pointercancel','lostpointercapture']) {
+  window.addEventListener(type,e=>{if (pan?.id===e.pointerId) stopPan();});
+}
+window.addEventListener('blur',stopPan);
+window.addEventListener('keydown',e=>{
+  if (pan && e.key==='Escape') { e.stopImmediatePropagation(); stopPan(); }
+},true);
+vTree.addEventListener('click',e=>{
+  if (skipClick && e.detail) { skipClick=false; e.preventDefault(); e.stopImmediatePropagation(); }
+},true);
 stage.addEventListener('click', e => {
+  if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
   if (Date.now() - pinchAt < 450) { e.preventDefault(); e.stopPropagation(); return; }
   const m = e.target.closest('[data-more]');
   if (m) {
@@ -580,6 +628,7 @@ vTree.addEventListener('wheel', e => {
   e.preventDefault();
   const r = vtRect();
   setZoom(S.zoom * Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top);
+  if (pan?.active) Object.assign(pan,panOrigin(pan.last));
 }, { passive: false });
 let gz = null; // macOS Safari のトラックパッド
 vTree.addEventListener('gesturechange', e => { if (e.scale == null) return; e.preventDefault(); const r = vtRect(); if (!gz) gz = S.zoom; setZoom(gz * e.scale, e.clientX - r.left, e.clientY - r.top); });
@@ -603,7 +652,8 @@ addEventListener('keydown', e => { // ctrl／⌘の組み合わせはブラウ�
 
 /* ───────── 人物詳細 ───────── */
 const sheet = $('#sheet');
-/* 詳細の表示：スマホ縦は下から（閉じると名前の帯だけ残る）、スマホ横は右から重ねる、PC は右の欄（閉じると図が広がる） */
+/* 詳細の表示：スマホ縦は帯・半分・全部、横は左右に並べる */
+let fullSheet=false;
 const mqSide = matchMedia('(orientation: landscape) and (max-height: 520px) and (max-width: 1100px)');
 const mqDesk = matchMedia('(min-width: 900px)');
 const layoutMode = () => (mqSide.matches ? 'side' : mqDesk.matches ? 'desk' : 'phone');
@@ -619,18 +669,42 @@ function syncSheetUI() {
   if (!sheetBtn.hidden) sheetBtn.innerHTML = `<b>人物詳細</b><span>${esc(P(detailId())?.name || '')}</span>`;
   zoombar.hidden = !tree;
   const c = sheet.querySelector('[data-close]'); if (c) c.hidden = mode === 'phone' && !sheet.classList.contains('open');
+  const open=tree && sheet.classList.contains('open');
+  const phone=open && mode==='phone';
+  const main=$('main');
+  document.body.classList.toggle('split',open && mode==='side' && innerWidth-Math.min(320,innerWidth*.44)>=300);
+  const expand=sheet.querySelector('[data-expand]');
+  const halfHeight=main.clientHeight/2;
+  let canHalf=phone && halfHeight >= 200+(S.direct?52:0);
+  if (expand) expand.hidden=!canHalf;
+  document.body.classList.toggle('half',canHalf && !fullSheet);
+  if (canHalf && !fullSheet && sheet.querySelector('.sbody')?.clientHeight<120) {
+    canHalf=false;
+    document.body.classList.remove('half');
+  }
+  if (expand) { expand.hidden=!canHalf; expand.textContent=fullSheet?'半分に':'広げる'; }
 }
-function openSheet() {
-  const keep = S.keep, wasOff = document.body.classList.contains('sheet-off');
+function openSheet(full=false) {
+  const keep = keepView(), w=vTree.clientWidth, h=vTree.clientHeight;
+  fullSheet=full===true && layoutMode()==='phone';
   document.body.classList.remove('sheet-off'); sheet.classList.add('open'); syncSheetUI();
-  if (wasOff && layoutMode() === 'desk' && S.view === 'tree') renderTree(false, keep);
+  if (S.view==='tree' && (w!==vTree.clientWidth || h!==vTree.clientHeight)) renderTree(false,keep);
+  if (S.direct && S.inspect && !fullSheet) {
+    const n=graph.byId.get(S.inspect);
+    if (!n) return;
+    const move=(pos,len,space)=>pos<0?pos:Math.max(0,pos+len-space);
+    vTree.scrollBy(move(n.left*S.zoom+Z.ox-vTree.scrollLeft,n.w*S.zoom,vTree.clientWidth),
+                   move(n.top*S.zoom+Z.oy-vTree.scrollTop,n.h*S.zoom,vTree.clientHeight));
+    paintDirect();
+  }
 }
 function closeSheet() {
-  const keep = S.keep, mode = layoutMode();
+  const keep = keepView(), mode = layoutMode();
+  fullSheet=false;
   sheet.classList.remove('open');
   if (mode === 'desk') document.body.classList.add('sheet-off');
   syncSheetUI();
-  if (mode === 'desk' && S.view === 'tree') renderTree(false, keep); // 図の幅が変わっても同じ所を表示
+  if (S.view === 'tree') renderTree(false, keep);
   (mode === 'phone' ? sheet.querySelector('[data-open]') : sheetBtn)?.focus({ preventScroll: true });
 }
 sheetBtn.addEventListener('click', openSheet);
@@ -687,6 +761,7 @@ function renderSheet() {
     ${ph(p)}
     <div><h2>${esc(p.name)}</h2><div class="kana">${esc(kanaOf(p))}</div><div class="yrs">${esc(yrs(p))}　${esc(kyonen(p))}</div></div>
     <button class="more" type="button" data-open>詳しく</button>
+    <button class="sclose" type="button" data-expand hidden>広げる</button>
     <button class="sclose" type="button" data-close aria-label="人物詳細を閉じる">× 閉じる</button>
   </div>
   <div class="sbody">
@@ -716,13 +791,13 @@ function renderSheet() {
 }
 sheet.addEventListener('click', e => {
   if(e.target.closest('.directlink')) {
-    if(layoutMode()!=='desk') closeSheet();
+    if(fullSheet) openSheet();
     if(S.direct && S.view==='tree' && detailId()===S.focus) jumpTo(S.focus);
     return;
   }
   if (e.target.closest('.rels a')) return; // リンク先へ移動（シートは開いたまま）
   if (e.target.closest('[data-close]')) { closeSheet(); return; }
-  if (e.target.closest('.grab')) { sheet.classList.contains('open') ? closeSheet() : openSheet(); return; }
+  if (e.target.closest('.grab,[data-expand]')) { openSheet(document.body.classList.contains('half')); return; }
   if (e.target.closest('[data-open]') || e.target.closest('.peek')) { if (!sheet.classList.contains('open')) openSheet(); }
 });
 
@@ -1549,7 +1624,7 @@ addEventListener('resize', () => {
   clearTimeout(rt); rt = setTimeout(() => {
     const mode = layoutMode();
     if (lastMode && mode !== lastMode && mode !== 'desk') document.body.classList.remove('sheet-off');
-    if (lastMode && mode !== lastMode && mode === 'side') sheet.classList.remove('open'); // 横向きにしたら図を広く見せる
+    if (mode !== lastMode) fullSheet=false;
     lastMode = mode;
     syncSheetUI();
     if (S.view === 'tree' && S.rendered) renderTree(false, keep);
