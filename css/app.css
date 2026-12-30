@@ -157,6 +157,32 @@ ul.src small{color:var(--muted)}
 .grid .card{position:static}
 .grid h3{grid-column:1/-1;margin:12px 0 0;font-family:var(--mincho);color:var(--gold2);font-size:15px;letter-spacing:.25em;border-bottom:1px solid var(--bd);padding-bottom:5px;font-weight:600}
 #v-zukan .grid > .empty{grid-column:1 / -1}
+/* 人物図鑑の並べ替え */
+.zquick{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.zquick button,.zbar button,.zbar select{min-height:36px;max-width:100%;min-width:0;border:1px solid var(--bd3);border-radius:8px;background:var(--panel);color:var(--paper);font:inherit;font-size:13px;padding:6px 10px}
+.zquick button{background:#302616;color:var(--gold2);border-color:#68522e;border-radius:20px}
+.zbar button:disabled{opacity:.5}
+.zbar button:hover,.zquick button:hover,.zbar button[aria-expanded=true]{border-color:var(--gold);color:var(--gold2)}
+.zbar select{width:auto;background:#110f0d}
+#zclan{max-width:min(260px,100%)}
+#zfilter{display:none}
+.zinfo,.zvalue{font-size:12px;color:var(--paper2);margin:0 0 8px;overflow-wrap:anywhere}
+.zvalue{font-size:11px;color:var(--gold2);margin:3px 0 0}
+.zbar .count{color:var(--paper2);overflow-wrap:anywhere}
+#zretry{color:var(--gold2);text-decoration:underline}
+@media(max-width:900px),(max-height:500px){
+  #zfilter{display:block}
+  #zfilters:not(.open){display:none}
+  #zfilters.open{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(135px,100%),1fr))}
+  #zfilters select{width:100%;max-width:100%}
+  .zbar,.zquick{gap:5px;margin-bottom:7px}
+  .zquick button,.zbar button,.zbar select{padding:5px 7px;font-size:12px}
+  #zsort{max-width:calc(100% - 75px);flex:1 1 110px}
+}
+@media(max-width:480px){
+  .zquick button{flex:1 0 auto}
+  .zbar .count{max-width:100%}
+}
 .empty{color:var(--muted);font-size:13px;padding:30px 0;text-align:center}
 
 /* ── path ── */

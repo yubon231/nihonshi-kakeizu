@@ -728,64 +728,190 @@ sheet.addEventListener('click', e => {
 
 /* ───────── 図鑑 ───────── */
 const vZukan = $('#v-zukan');
-// 一覧から人物へ移動する直前に、今の履歴項目にだけ表示条件と位置を保存する。
+const zDefaults = {zEra:'all', zClan:'all', zSort:'birth', zDir:1, zGroup:true,
+  zGender:'all', zArt:'all', zHist:'all', zRank:'all', zYears:'all',
+  zSeed:0, zOpen:false, zLimit:240, q:''};
+Object.assign(S,zDefaults);
+const zOrders = {birth:'生年',death:'没年',kana:'名前（五十音）',age:'享年（数え）',
+  rank:'知名度（編集部の目安）',kids:'子供数',partners:'配偶者数',added:'収録日',painted:'イラスト追加日',random:'ランダム'};
+const zPresets = {
+  painted:['新着イラスト',{zArt:'yes'}], rank:['有名人物',{zRank:'SA'}],
+  kids:['子だくさん',{}], age:['長寿',{zHist:'historical'}], random:['ランダム',{}]
+};
+let zPeople, zClans, zEras, zRequested=false, zReady=false, zFailed=false;
+function zPrepare() {
+  if (zPeople) return;
+  const cmp = new Intl.Collator('ja').compare, clans = new Map();
+  const count = links => {
+    if(!links.length)return null;
+    const ids=new Set();
+    for(const l of links)if(!l.d && l.kind!=='lineage' && !P(l.id).unknown)ids.add(l.id);
+    return ids.size||null;
+  };
+  zPeople = DB.list.filter(p=>!p.unknown);
+  for (const p of zPeople) {
+    const b=p.birth?.year, d=p.death?.year;
+    p.z={birth:b, death:d, age:b!=null && d!=null ? d-b+(b<0 && d>0?0:1) : null,
+      years:b==null?(d==null?'none':'death'):(d==null?'birth':'both'),
+      era:ERAS.indexOf(p.era[0]), kids:count(p.down), partners:count(p.spouses)};
+    if(p.clan) clans.set(p.clan,(clans.get(p.clan)||0)+1);
+  }
+  zEras=ERAS.filter(e=>zPeople.some(p=>p.era.includes(e)));
+  zClans=[...clans].sort((a,b)=>b[1]-a[1]).map(([name])=>name);
+  zPeople.sort((a,b)=>(!a.kana - !b.kana)||cmp(a.kana||'',b.kana||'')||cmp(a.name,b.name)||cmp(a.id,b.id));
+  zPeople.forEach((p,i)=>{p.z.order=i;p.z.kana=p.kana?i:null;});
+}
+async function zMetadata() {
+  zRequested=true;
+  zFailed=false;
+  try {
+    const response=await fetch('js/zukan.json',{cache:'no-cache'});
+    if(!response.ok) throw Error(response.status);
+    const {days,art,rank}=await response.json();
+    for(const [date,ids] of Object.entries(days)) for(const id of ids) {
+      const p=P(id); if(p) p.z.added=date;
+    }
+    for(const [id,date] of Object.entries(art)) {const p=P(id);if(p?.img)p.z.painted=date;}
+    for(const [id,r] of Object.entries(rank)) {const p=P(id);if(p)p.z.rank={S:3,A:2,B:1}[r];}
+    zReady=true;
+  } catch(err) {zFailed=true;console.warn('図鑑の追加情報',err);}
+  if(S.view==='zukan'){
+    const notice=$('#zloading');
+    if(zFailed || ['rank','added','painted'].includes(S.zSort) || S.zRank!=='all') renderZukan();
+    else notice?.remove();
+  }
+}
 function rememberZukan() {
   if (S.view !== 'zukan' || location.hash !== '#/zukan') return;
-  const {zEra, zClan, zSort, zLimit, q} = S;
-  history.replaceState({...history.state, zukan: {
-    filters: {zEra, zClan, zSort, zLimit, q}, top: vZukan.scrollTop,
-    left: vZukan.querySelector('.chips').scrollLeft
-  }}, '');
+  const filters=Object.fromEntries(Object.keys(zDefaults).map(k=>[k,S[k]]));
+  history.replaceState({...history.state,zukan:{filters,top:vZukan.scrollTop,
+    left:vZukan.querySelector('.chips')?.scrollLeft||0}},'');
+}
+function zList() {
+  const {zEra,zClan,zGender,zArt,zHist,zRank,zYears,zSort,zDir,zGroup}=S;
+  const list=(S.q?search(S.q,Infinity):zPeople).filter(p=>
+    (zEra==='all'||p.era.includes(zEra)) && (zClan==='all'||p.clan===zClan) &&
+    (zGender==='all'||p.gender===zGender) && (zArt==='all'||!!p.img===(zArt==='yes')) &&
+    (zHist==='all'||p.historicity===zHist) && (zYears==='all'||p.z.years===zYears) &&
+    (zRank==='all'||(zRank==='SA'?p.z.rank>=2:(p.z.rank||0)===Number(zRank.slice(1)))));
+  if(zSort==='random'){
+    let seed=S.zSeed;
+    for(let i=list.length-1;i>0;i--){
+      seed=(Math.imul(1664525,seed)+1013904223)>>>0;
+      const j=Math.floor(seed/4294967296*(i+1));
+      [list[i],list[j]]=[list[j],list[i]];
+    }
+    if(zGroup && zEra==='all')list.sort((a,b)=>a.z.era-b.z.era);
+    return list;
+  }
+  return list.sort((a,b)=>{
+    if(zGroup && zEra==='all' && a.z.era!==b.z.era)return a.z.era-b.z.era;
+    const x=a.z[zSort], y=b.z[zSort];
+    if((x==null)!==(y==null))return x==null?1:-1;
+    if(x==null||x===y)return a.z.order-b.z.order;
+    return (x<y?-1:1)*zDir;
+  });
+}
+function zCaption(p){
+  const n=p.z[S.zSort];
+  switch(S.zSort){
+    case 'kids': case 'partners': return (S.zSort==='kids'?'登録されている子':'登録されている配偶者')+' '+(n?n+'人':'記録なし');
+    case 'age': return n?'享年 '+n+'歳'+(p.birth.approx||p.death.approx?'頃':'')+'（数え）':'享年不詳';
+    case 'rank': return '知名度 '+(['未評価','B','A','S'][n||0]);
+    case 'kana': return kanaOf(p);
+    case 'added': case 'painted': return zOrders[S.zSort]+' '+(n?.replaceAll('-','/')||'不明');
+    default:return '';
+  }
 }
 function renderZukan(left = vZukan.querySelector('.chips')?.scrollLeft || 0) {
-  const eraOf = p => S.zEra === 'all' ? ((p.era || [])[0] || '不明') : S.zEra;
-  const eras = ERAS.filter(e => DB.list.some(p => (p.era || []).includes(e)));
-  const clanCount = new Map();
-  DB.list.forEach(p => clanCount.set(p.clan, (clanCount.get(p.clan) || 0) + 1));
-  const clans = [...clanCount].sort((a, b) => b[1] - a[1]).map(c => c[0]);
-  let list = S.q ? search(S.q, 9999) : DB.list.filter(p => !p.unknown); // 氏名空欄の親は図鑑に並べない
-  if (S.zEra !== 'all') list = list.filter(p => (p.era || []).includes(S.zEra));
-  if (S.zClan !== 'all') list = list.filter(p => p.clan === S.zClan);
-  const card = p => `<a class="card n" href="#/p/${encodeURIComponent(p.id)}">${ph(p, { tag: true })}<span class="nm">${esc(p.name)}</span><span class="yr">${esc(yrs(p))}</span></a>`;
-  // 数千人を一度に描くと重いので、S.zLimit 人ずつ表示する（軽量化、T044）
-  let body = '';
-  const sorted = S.zSort === 'kana' ? [...list].sort((a, b) => (!a.kana - !b.kana) || a.kana.localeCompare(b.kana, 'ja')) : [...list].sort(byBirth);
-  const shown = sorted.slice(0, S.zLimit);
-  if (!list.length) body = '<p class="empty">該当する人物がいません。</p>';
-  else if (S.zSort === 'kana') body = shown.map(card).join('');
-  else {
-    const by = new Map();
-    shown.forEach(p => { const e = eraOf(p); if (!by.has(e)) by.set(e, []); by.get(e).push(p); });
-    body = [...ERAS, '不明'].filter(e => by.has(e)).map(e => `<h3>${e}</h3>${by.get(e).map(card).join('')}`).join('');
+  zPrepare();
+  if(!zRequested)zMetadata();
+  const sorted=zList(), shown=sorted.slice(0,S.zLimit);
+  let body='',last;
+  for(const p of shown){
+    const era=S.zEra==='all'?p.era[0]||'不明':S.zEra;
+    if(S.zGroup && last!==era){body+=`<h3>${esc(era)}</h3>`;last=era;}
+    const note=zCaption(p);
+    body+=`<a class="card n" href="#/p/${encodeURIComponent(p.id)}">${ph(p,{tag:true})}<span class="nm">${esc(p.name)}</span><span class="yr">${esc(yrs(p))}</span>${note?'<span class="zvalue">'+esc(note)+'</span>':''}</a>`;
   }
-  if (sorted.length > shown.length) body += `<button type="button" class="btn zmore" data-zmore>さらに表示（残り${sorted.length - shown.length}人）</button>`;
-  vZukan.innerHTML = `
-  <div class="chips" role="group" aria-label="時代で絞り込む">${['all', ...eras].map(e => `<button type="button" data-era="${e}" aria-pressed="${S.zEra === e}">${e === 'all' ? 'すべての時代' : e}</button>`).join('')}</div>
+  if(!shown.length)body='<p class="empty">該当する人物がいません。</p>';
+  if(sorted.length>shown.length)body+=`<button type="button" class="btn zmore" data-zmore>さらに表示（残り${sorted.length-shown.length}人）</button>`;
+  const focus=vZukan.contains(document.activeElement)?document.activeElement.id:'';
+  const select=(id,key,label,options)=>`<select id="${id}" data-zkey="${key}" aria-label="${label}">${Object.entries(options).map(([k,v])=>`<option value="${esc(k)}" ${S[key]===k?'selected':''}>${esc(v)}</option>`).join('')}</select>`;
+  const filters=[['zClan','氏・家で絞り込む',Object.fromEntries([['all','すべての氏・家'],...zClans.map(c=>[c,c])])],
+    ['zGender','性別',{all:'すべての性別',male:'男性',female:'女性',unknown:'性別不明'}],
+    ['zArt','イラスト',{all:'イラストの有無',yes:'イラストあり',no:'イラストなし'}],
+    ['zHist','史実区分',{all:'すべての区分',...HIST}],
+    ['zRank','知名度（編集部の目安）',{all:'知名度（編集部の目安）',SA:'S・A',R3:'S',R2:'A',R1:'B',R0:'未評価'}],
+    ['zYears','生没年',{all:'すべての生没年',both:'両方判明',birth:'生年だけ判明',death:'没年だけ判明',none:'両方不詳'}]];
+  const active=filters.filter(([key])=>S[key]!=='all').length;
+  const info={rank:'知名度は編集部の目安です。未評価の人物は最後に表示します。',kids:'実子・養子・猶子を数えます。異説と重複を除き、記録なしは最後に表示します。',partners:'側室を含みます。異説と重複を除き、記録なしは最後に表示します。',added:'初めて公開版に収録した日です。',painted:'初めて肖像を公開した日です。描き直しは含みません。',kana:'読み不詳の人物は最後に氏名順で表示します。'};
+  vZukan.innerHTML=`
+  <div class="chips" role="group" aria-label="時代で絞り込む">${['all',...zEras].map(e=>`<button type="button" data-era="${e}" aria-pressed="${S.zEra===e}">${e==='all'?'すべての時代':e}</button>`).join('')}</div>
+  <div class="zquick">${Object.entries(zPresets).map(([key,[label]])=>`<button id="quick-${key}" data-quick="${key}">${label}</button>`).join('')}</div>
   <div class="zbar">
-    <select id="zclan" aria-label="氏・家で絞り込む"><option value="all">すべての氏・家</option>${clans.map(c => `<option ${S.zClan === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>
-    <select id="zsort" aria-label="並べ替え"><option value="era" ${S.zSort === 'era' ? 'selected' : ''}>時代順</option><option value="kana" ${S.zSort === 'kana' ? 'selected' : ''}>五十音順</option></select>
-    <span class="count">${list.length}人${S.q ? `（「${esc(S.q)}」で検索中）` : ''}</span>
+    ${select('zsort','zSort','並べ替え',zOrders)}
+    <button id="zdir" ${S.zSort==='random'?'disabled':''}>${S.zDir===1?'↑ 昇順':'↓ 降順'}</button>
+    <button id="zgroup" aria-pressed="${S.zGroup}">${S.zGroup?'時代別':'全時代一括'} ⇄</button>
+    <button id="zfilter" aria-expanded="${S.zOpen}" aria-controls="zfilters">絞り込み（${active}）</button>
+    <button id="zreset">リセット</button>
+    <span class="count" role="status">${sorted.length}人${S.q?'（「'+esc(S.q)+'」で検索中）':''}</span>
   </div>
+  <div id="zfilters" class="zbar ${S.zOpen?'open':''}">${filters.map(([key,label,options])=>select(key.toLowerCase(),key,label,options)).join('')}</div>
+  ${zFailed?'<p id="zloading" class="zinfo">日付と知名度が読み込めません。<button id="zretry">再試行</button></p>':!zReady?'<p id="zloading" class="zinfo">日付と知名度を読み込み中…</p>':''}
+  ${info[S.zSort]?'<p class="zinfo">'+info[S.zSort]+'</p>':''}
   <div class="grid">${body}</div>`;
-  const chips = vZukan.querySelector('.chips');
-  chips.scrollLeft = left;
-  const selected = chips.querySelector('[aria-pressed=true]');
-  if (selected) {
-    const box = chips.getBoundingClientRect(), button = selected.getBoundingClientRect();
-    if (button.left < box.left || button.right > box.right)
-      chips.scrollLeft += button.left - box.left + (button.width - box.width) / 2;
+  if(focus)document.getElementById(focus)?.focus({preventScroll:true});
+  const chips=vZukan.querySelector('.chips');
+  chips.scrollLeft=left;
+  const selected=chips.querySelector('[aria-pressed=true]');
+  if(selected){
+    const box=chips.getBoundingClientRect(),button=selected.getBoundingClientRect();
+    if(button.left<box.left||button.right>box.right) chips.scrollLeft+=button.left-box.left+(button.width-box.width)/2;
   }
 }
-vZukan.addEventListener('click', e => {
-  if (e.target.closest('a.card')) rememberZukan();
-  if (e.target.closest('[data-zmore]')) { S.zLimit += 480; const top = vZukan.scrollTop; renderZukan(); vZukan.scrollTop = top; return; }
-  const b = e.target.closest('[data-era]'); if (b) { S.zEra = b.dataset.era; S.zLimit = 240; renderZukan(); }
-});
-vZukan.addEventListener('change', e => {
-  if (e.target.id === 'zclan') S.zClan = e.target.value;
-  if (e.target.id === 'zsort') S.zSort = e.target.value;
-  S.zLimit = 240;
+function zRefresh(){
+  S.zLimit=240;
+  vZukan.scrollTop=0;
   renderZukan();
+}
+function zReset(){
+  Object.assign(S,zDefaults);
+  q.value='';
+  sug.classList.remove('on');
+}
+vZukan.addEventListener('click',e=>{
+  if(e.target.closest('a.card')){rememberZukan();return;}
+  const b=e.target.closest('button');
+  if(!b)return;
+  if(b.hasAttribute('data-zmore')){
+    S.zLimit+=480;
+    const top=vZukan.scrollTop;
+    renderZukan();vZukan.scrollTop=top;return;
+  }
+  if(b.dataset.era)S.zEra=b.dataset.era;
+  else if(b.dataset.quick){
+    const key=b.dataset.quick;
+    zReset();
+    Object.assign(S,zPresets[key][1],{zGroup:false,zSort:key,zDir:key==='random'?1:-1,zSeed:Math.floor(Math.random()*4294967296)});
+  }else if(b.id==='zreset')zReset();
+  else if(b.id==='zdir')S.zDir*=-1;
+  else if(b.id==='zgroup')S.zGroup=!S.zGroup;
+  else if(b.id==='zfilter'){
+    S.zOpen=!S.zOpen;
+    b.setAttribute('aria-expanded',String(S.zOpen));
+    $('#zfilters').classList.toggle('open',S.zOpen);
+    return;
+  }else if(b.id==='zretry'){zMetadata();return;}
+  else return;
+  zRefresh();
+});
+vZukan.addEventListener('change',e=>{
+  const key=e.target.dataset.zkey;
+  if(!key)return;
+  S[key]=e.target.value;
+  if(key==='zSort'&&S.zSort==='random') S.zSeed=Math.floor(Math.random()*4294967296);
+  zRefresh();
 });
 
 /* ───────── 祖先を遡る（企画書 §4.1 の6） ─────────
@@ -1046,7 +1172,7 @@ function fillSuggest() {
 function goPerson(id) { rememberZukan(); q.value = ''; S.q = ''; sug.classList.remove('on'); q.blur(); location.hash = '#/p/' + encodeURIComponent(id); }
 q.addEventListener('input', () => {
   fillSuggest();
-  if (S.view === 'zukan') { S.q = q.value.trim(); renderZukan(); }
+  if (S.view === 'zukan') { S.q = q.value.trim(); zRefresh(); }
 });
 q.addEventListener('focus', fillSuggest);
 q.addEventListener('blur', () => setTimeout(() => sug.classList.remove('on'), 150));
@@ -1216,7 +1342,7 @@ function topClick(e) {
   }
   // 図鑑への導線：選んだ時代・氏族で絞り込んだ図鑑を開く
   const z = e.target.closest('[data-zera],[data-zclan],[data-zall]');
-  if (z) { S.q = ''; S.zLimit = 240; S.zEra = z.dataset.zera || 'all'; S.zClan = z.dataset.zclan || 'all'; }
+  if (z) { zReset(); S.zEra = z.dataset.zera || 'all'; S.zClan = z.dataset.zclan || 'all'; }
 }
 vTop.addEventListener('click', topClick);
 vClan.addEventListener('click', topClick);
@@ -1282,7 +1408,10 @@ function route() {
   if (parts[0] === 'clans') { show('clan'); renderClans(); vClan.scrollTop = 0; document.title = '氏族から探す｜' + SITE_NAME; return; }
   if (parts[0] === 'zukan') {
     const saved = history.state?.zukan;
-    if (saved) Object.assign(S, saved.filters);
+    if (saved) {
+      Object.assign(S,zDefaults,saved.filters);
+      if(!Object.hasOwn(zOrders,S.zSort)) S.zSort='birth';
+    }
     q.value = S.q;
     show('zukan'); renderZukan(saved?.left || 0);
     vZukan.scrollTop = saved?.top || 0;
@@ -1433,6 +1562,8 @@ async function start() {
     renderProvisional();
     $('#loading').hidden = true;
     route();
+    // トップを開いている間に、図鑑の名前順と件数を一度だけ用意する。
+    if(S.view==='top' && 'requestIdleCallback' in window) requestIdleCallback(zPrepare);
   } catch (e) {
     $('#loading').textContent = 'データを読み込めませんでした。通信状態を確認して、再読み込みしてください。';
     console.error(e);
