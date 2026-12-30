@@ -789,11 +789,15 @@ function rememberZukan() {
 }
 function zList() {
   const {zEra,zClan,zGender,zArt,zHist,zRank,zYears,zSort,zDir,zGroup}=S;
-  const list=(S.q?search(S.q,Infinity):zPeople).filter(p=>
+  const list=(S.q?allMatches(S.q):zPeople).filter(p=>
     (zEra==='all'||p.era.includes(zEra)) && (zClan==='all'||p.clan===zClan) &&
     (zGender==='all'||p.gender===zGender) && (zArt==='all'||!!p.img===(zArt==='yes')) &&
     (zHist==='all'||p.historicity===zHist) && (zYears==='all'||p.z.years===zYears) &&
     (zRank==='all'||(zRank==='SA'?p.z.rank>=2:(p.z.rank||0)===Number(zRank.slice(1)))));
+  if(zSort==='match'){
+    if(zGroup && zEra==='all')list.sort((a,b)=>a.z.era-b.z.era);
+    return list;
+  }
   if(zSort==='random'){
     let seed=S.zSeed;
     for(let i=list.length-1;i>0;i--){
@@ -834,7 +838,7 @@ function renderZukan(left = vZukan.querySelector('.chips')?.scrollLeft || 0) {
     const note=zCaption(p);
     body+=`<a class="card n" href="#/p/${encodeURIComponent(p.id)}">${ph(p,{tag:true})}<span class="nm">${esc(p.name)}</span><span class="yr">${esc(yrs(p))}</span>${note?'<span class="zvalue">'+esc(note)+'</span>':''}</a>`;
   }
-  if(!shown.length)body='<p class="empty">該当する人物がいません。</p>';
+  if(!shown.length)body='<p class="empty">該当する人物がいません。'+(S.q?'名前の一部か、ひらがなの読みで試してください。':'')+'</p>';
   if(sorted.length>shown.length)body+=`<button type="button" class="btn zmore" data-zmore>さらに表示（残り${sorted.length-shown.length}人）</button>`;
   const focus=vZukan.contains(document.activeElement)?document.activeElement.id:'';
   const select=(id,key,label,options)=>`<select id="${id}" data-zkey="${key}" aria-label="${label}">${Object.entries(options).map(([k,v])=>`<option value="${esc(k)}" ${S[key]===k?'selected':''}>${esc(v)}</option>`).join('')}</select>`;
@@ -850,8 +854,8 @@ function renderZukan(left = vZukan.querySelector('.chips')?.scrollLeft || 0) {
   <div class="chips" role="group" aria-label="時代で絞り込む">${['all',...zEras].map(e=>`<button type="button" data-era="${e}" aria-pressed="${S.zEra===e}">${e==='all'?'すべての時代':e}</button>`).join('')}</div>
   <div class="zquick">${Object.entries(zPresets).map(([key,[label]])=>`<button id="quick-${key}" data-quick="${key}">${label}</button>`).join('')}</div>
   <div class="zbar">
-    ${select('zsort','zSort','並べ替え',zOrders)}
-    <button id="zdir" ${S.zSort==='random'?'disabled':''}>${S.zDir===1?'↑ 昇順':'↓ 降順'}</button>
+    ${select('zsort','zSort','並べ替え',S.q?{match:'検索に近い順',...zOrders}:zOrders)}
+    <button id="zdir" ${['random','match'].includes(S.zSort)?'disabled':''}>${S.zDir===1?'↑ 昇順':'↓ 降順'}</button>
     <button id="zgroup" aria-pressed="${S.zGroup}">${S.zGroup?'時代別':'全時代一括'} ⇄</button>
     <button id="zfilter" aria-expanded="${S.zOpen}" aria-controls="zfilters">絞り込み（${active}）</button>
     <button id="zreset">リセット</button>
@@ -1162,32 +1166,119 @@ document.addEventListener('keydown', e => {
 
 /* ───────── ヘッダーの検索 ───────── */
 const q = $('#q'), sug = $('#suggest');
-let sel = 0, hits = [];
-function fillSuggest() {
-  hits = search(q.value, 8);
-  sel = 0;
-  sug.innerHTML = hits.map((p, i) => srow(p, i, sel)).join('');
-  sug.classList.toggle('on', hits.length > 0 && document.activeElement === q);
+// トップとヘッダーで同じ候補・件数・キーボード操作を使う。
+let lastWord='', lastMatches=[];
+function allMatches(word) {
+  const key=norm(word);
+  if(key!==lastWord){
+    lastMatches=key?search(word,Infinity):[];
+    lastWord=key;
+  }
+  return lastMatches;
 }
-function goPerson(id) { rememberZukan(); q.value = ''; S.q = ''; sug.classList.remove('on'); q.blur(); location.hash = '#/p/' + encodeURIComponent(id); }
-q.addEventListener('input', () => {
-  fillSuggest();
-  if (S.view === 'zukan') { S.q = q.value.trim(); zRefresh(); }
-});
-q.addEventListener('focus', fillSuggest);
-q.addEventListener('blur', () => setTimeout(() => sug.classList.remove('on'), 150));
-q.addEventListener('keydown', e => {
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-    e.preventDefault(); if (!hits.length) return;
-    sel = (sel + (e.key === 'ArrowDown' ? 1 : hits.length - 1)) % hits.length;
-    sug.querySelectorAll('.srow').forEach((r, i) => r.setAttribute('aria-selected', i === sel));
-  } else if (e.key === 'Enter') {
+function openMatches(word) {
+  if(!norm(word))return;
+  const here=S.view==='zukan' && location.hash==='#/zukan';
+  const same=here && S.q===word && Object.entries(zDefaults).every(([key,value])=>
+    ['q','zSort','zGroup','zSeed','zOpen'].includes(key)||S[key]===value) &&
+    ((S.zSort==='birth' && S.zGroup)||(S.zSort==='match' && !S.zGroup));
+  if(here)rememberZukan();
+  if(!same)history.pushState({},'', '#/zukan');
+  else history.replaceState({...history.state,zukan:null},'');
+  zReset();
+  Object.assign(S,{q:word,tq:'',zSort:'match',zGroup:false});
+  route();
+  rememberZukan();
+}
+function bindSearch(input,box,top) {
+  let selected=-1, rows=[], composing=false;
+  input.setAttribute('role','combobox');
+  input.setAttribute('aria-autocomplete','list');
+  input.setAttribute('aria-controls',box.id);
+  input.setAttribute('aria-expanded','false');
+  function close(){
+    box.classList.remove('on');
+    input.removeAttribute('aria-activedescendant');
+    input.setAttribute('aria-expanded','false');
+    selected=-1;
+  }
+  function fit(){
+    if(!box.classList.contains('on'))return;
+    const vp=window.visualViewport;
+    const bottom=vp?vp.offsetTop+vp.height:innerHeight;
+    const space=bottom-box.getBoundingClientRect().top-10;
+    box.style.setProperty('--room',Math.max(48,Math.floor(space))+'px');
+  }
+  function fill(){
+    close();
+    if(!norm(input.value)||document.activeElement!==input)return;
+    const results=allMatches(input.value);
+    const count=results.length.toLocaleString('ja-JP');
+    box.innerHTML=results.length
+      ? '<div class="suggest-people" role="presentation">'+results.slice(0,8).map((p,i)=>srow(p,i,-1)).join('')+'</div>'+
+        '<button type="button" role="option" aria-selected="false" class="see-all">検索結果をすべて見る（'+count+'人）</button>'
+      : '<div class="search-none" role="option" aria-disabled="true">該当する人物がいません（0人）</div>';
+    rows=[...box.querySelectorAll('button')];
+    rows.forEach((r,i)=>{r.id=box.id+'-choice-'+i;r.tabIndex=-1;});
+    box.classList.add('on');
+    input.setAttribute('aria-expanded','true');
+    fit();
+  }
+  function choose(row){
+    const word=input.value.trim();
+    if(!norm(word))return;
+    close();input.blur();
+    if(row?.dataset.id){
+      rememberZukan();
+      S.tq='';S.q='';q.value='';input.value='';
+      location.hash='#/p/'+encodeURIComponent(row.dataset.id);
+    }else openMatches(word);
+  }
+  function update(){
+    fill();
+    if(top){S.tq=input.value;return;}
+    if(S.view!=='zukan')return;
+    const word=norm(input.value)?input.value.trim():'';
+    if(!word&&S.q)Object.assign(S,{zSort:'birth',zDir:1,zGroup:true});
+    if(S.q!==word){S.q=word;zRefresh();}
+  }
+  input.addEventListener('compositionstart',()=>{composing=true;close();});
+  input.addEventListener('compositionend',()=>{composing=false;update();});
+  input.addEventListener('input',e=>{if(!composing&&!e.isComposing)update();});
+  input.addEventListener('focus',fill);
+  input.addEventListener('blur',()=>setTimeout(()=>{if(document.activeElement!==input)close();},150));
+  input.addEventListener('keydown',e=>{
+    if(composing||e.isComposing||e.keyCode===229)return;
+    if(e.key==='Escape'){
+      e.preventDefault();e.stopPropagation();close();input.blur();return;
+    }
+    if(!norm(input.value))return;
+    if(e.key==='Enter'){
+      e.preventDefault();choose(rows[selected]);return;
+    }
+    if(e.key!=='ArrowDown'&&e.key!=='ArrowUp')return;
     e.preventDefault();
-    if (hits[sel]) goPerson(hits[sel].id);
-  } else if (e.key === 'Escape') { sug.classList.remove('on'); q.blur(); }
-});
-sug.addEventListener('mousedown', e => e.preventDefault());
-sug.addEventListener('click', e => { const r = e.target.closest('[data-id]'); if (r) goPerson(r.dataset.id); });
+    if(!box.classList.contains('on'))fill();
+    if(!rows.length)return;
+    selected=e.key==='ArrowDown'?(selected+1)%rows.length:selected<=0?rows.length-1:selected-1;
+    rows.forEach((r,i)=>r.setAttribute('aria-selected',String(i===selected)));
+    const r=rows[selected];
+    input.setAttribute('aria-activedescendant',r.id);
+    if(r.dataset.id)r.scrollIntoView({block:'nearest'});
+  });
+  box.addEventListener('mousedown',e=>e.preventDefault());
+  box.addEventListener('click',e=>{
+    const row=e.target.closest('button');
+    if(row&&!composing)choose(row);
+  });
+  return fit;
+}
+const fitHeader=bindSearch(q,sug,false);
+let fitTop;
+function fitSearch(){fitHeader();fitTop?.();}
+window.visualViewport?.addEventListener('resize',fitSearch);
+window.visualViewport?.addEventListener('scroll',fitSearch);
+window.addEventListener('resize',fitSearch);
 
 /* ───────── 画面の切り替えと URL ───────── */
 /* ───────── トップ（T943：時代・氏族・人物から選ぶ） ─────────
@@ -1288,7 +1379,7 @@ function renderTop() {
   </section>
   <nav class="tentry" aria-label="機能を選ぶ">${TOP_ENTRIES.map(topEntry).join('')}</nav>
 </div>`;
-  fillTopSuggest();
+  fitTop=bindSearch($('#tq'),$('#tsug'),true);
 }
 /* 氏族から探す（THOME6）：旧トップの「氏族から選ぶ」をこの画面に移した。札・期ごとのまとまり・構成員の一覧は旧トップと同じ */
 const vClan = $('#v-clan') || (() => { const s = document.createElement('section'); s.className = 'view'; s.id = 'v-clan'; s.setAttribute('aria-label', '氏族から探す'); $('#main').append(s); return s; })();
@@ -1304,29 +1395,8 @@ function renderClans() {
   <p class="tnote">人物を選ぶと、その人を中心にした家系図が開きます。</p>
 </div>`;
 }
-let tHits = [], tSel = 0;
-function fillTopSuggest() {
-  const inp = $('#tq'), box = $('#tsug'); if (!inp || !box) return;
-  tHits = search(inp.value, 8); tSel = 0;
-  box.innerHTML = tHits.map((p, i) => srow(p, i, tSel)).join('');
-  box.classList.toggle('on', tHits.length > 0 && document.activeElement === inp);
-}
-vTop.addEventListener('input', e => { if (e.target.id === 'tq') { S.tq = e.target.value; fillTopSuggest(); } });
-vTop.addEventListener('focusin', e => { if (e.target.id === 'tq') fillTopSuggest(); });
-vTop.addEventListener('focusout', e => { if (e.target.id === 'tq') setTimeout(() => $('#tsug')?.classList.remove('on'), 150); });
-vTop.addEventListener('keydown', e => {
-  if (e.target.id !== 'tq') return;
-  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-    e.preventDefault(); if (!tHits.length) return;
-    tSel = (tSel + (e.key === 'ArrowDown' ? 1 : tHits.length - 1)) % tHits.length;
-    $('#tsug').querySelectorAll('.srow').forEach((r, i) => r.setAttribute('aria-selected', i === tSel));
-  } else if (e.key === 'Enter') { e.preventDefault(); if (tHits[tSel]) { S.tq = ''; location.hash = '#/p/' + encodeURIComponent(tHits[tSel].id); } }
-  else if (e.key === 'Escape') { $('#tsug').classList.remove('on'); e.target.blur(); }
-});
-vTop.addEventListener('mousedown', e => { if (e.target.closest('#tsug')) e.preventDefault(); });
 function topClick(e) {
   const tp = e.target.closest('[data-tpick]'); if (tp) { openPicker(tp.dataset.tpick, tp); return; }
-  const r = e.target.closest('#tsug [data-id]'); if (r) { S.tq = ''; location.hash = '#/p/' + encodeURIComponent(r.dataset.id); return; }
   const er = e.target.closest('[data-tera]');
   if (er) { S.tEra = er.dataset.tera; vTop.querySelectorAll('[data-tera]').forEach(b => b.setAttribute('aria-pressed', b === er)); $('#tEraPanel').innerHTML = topEraPanel(); return; }
   const cl = e.target.closest('[data-tclan]');
@@ -1378,7 +1448,10 @@ function show(v) {
   document.body.classList.toggle('v-top', v === 'top');
   document.body.classList.toggle('v-clan', v === 'clan');
   syncSheetUI();
-  if (v !== 'zukan' && S.q) { S.q = ''; q.value = ''; }
+  if (v !== 'zukan' && S.q) {
+    S.q = ''; q.value = '';
+    if(S.zSort==='match')Object.assign(S,{zSort:'birth',zGroup:true,zDir:1});
+  }
   renderNav();
   return was !== v;
 }
@@ -1410,7 +1483,7 @@ function route() {
     const saved = history.state?.zukan;
     if (saved) {
       Object.assign(S,zDefaults,saved.filters);
-      if(!Object.hasOwn(zOrders,S.zSort)) S.zSort='birth';
+      if(!Object.hasOwn(zOrders,S.zSort) && !(S.q && S.zSort==='match')) S.zSort='birth';
     }
     q.value = S.q;
     show('zukan'); renderZukan(saved?.left || 0);
@@ -1484,6 +1557,10 @@ addEventListener('resize', () => {
 });
 lastMode = layoutMode();
 addEventListener('hashchange', route);
+// 同じ図鑑URL内の全件検索ではhashchangeが発生しない。
+addEventListener('popstate',e=>{
+  if(S.view==='zukan' && location.hash==='#/zukan' && e.state?.zukan)route();
+});
 
 /* データ：最初に索引（index.json）だけを読み、詳細は表示する人物の分だけ data/p/{n}.json から読む（企画書 §4.1 の7） */
 const KINDS = { b: 'biological', a: 'adoptive', y: 'yushi', l: 'lineage' };
