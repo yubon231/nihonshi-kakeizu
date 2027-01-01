@@ -7,7 +7,7 @@
  * - 新しい版が有効になったとき、古い版で開いているページを1回だけ開き直す（T945）
  * sw.js を変えたときは VERSION を上げる。
  */
-const VERSION = 'v7';
+const VERSION = 'v8';
 const SHELL = `shell-${VERSION}`, DATA = 'data', IMG = 'img';
 const SHELL_FILES = ['./', './index.html', './css/app.css', './js/app.js', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-180.png'];
 
@@ -64,6 +64,7 @@ self.addEventListener('fetch', e => {
   const p = url.pathname;
   if (/\/data\/(index\.json|p\/\d+\.json)$/.test(p)) return e.respondWith(networkFirst(req, DATA));
   if (/\/(img|kamon|icons)\//.test(p)) return e.respondWith(cacheFirst(req, IMG));
+  if (p === new URL('./nenpyo.html', self.registration.scope).pathname) return e.respondWith(networkFirst(req, SHELL));
   if (req.mode === 'navigate') return e.respondWith(networkFirst(new Request(new URL('./index.html', self.registration.scope)), SHELL));
   e.respondWith(networkFirst(req, SHELL));
 });
