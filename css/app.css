@@ -626,3 +626,8 @@ a.tent:active,button.tent:active{background:#2c241b}
   .tent{column-gap:0}
   .tent b{font-size:15px}
 }
+
+/* Keep the details button reachable when the phone summary contains a long name. */
+body[data-lay="phone"] #sheet:not(.open) .peek>div:not(.ph){min-width:0}
+body[data-lay="phone"] #sheet:not(.open) .peek :is(h2,.kana,.yrs){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body[data-lay="phone"] #sheet:not(.open) .peek .more{min-height:40px}
