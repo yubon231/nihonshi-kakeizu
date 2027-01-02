@@ -1430,7 +1430,7 @@ const TOP_ENTRIES = [
   { key: 'zukan', label: '人物図鑑', desc: '時代や氏族で絞り込み、収録した人物を一覧で探す', href: '#/zukan' },
   { key: 'anc', label: '先祖を遡る', desc: '人物を選び、父母・祖父母から先祖を順にたどる', pick: 'anc' },
   { key: 'path', label: '人物のつながり', desc: '2人を選び、親族のつながりを道筋で示す', href: '#/path' },
-  { key: 'nenpyo', label: '日本史年表', desc: '神代から1867年までの出来事を探す（暫定版）', href: 'nenpyo.html' },
+  { key: 'nenpyo', label: '日本史年表', desc: '神代から1871年までの出来事を探す（暫定版）', href: 'nenpyo.html' },
   { key: 'clans', label: '氏族から探す', desc: '皇室・公家・武家などの家ごとに構成員を見る', href: '#/clans' },
 ];
 const topIcon = k => (VIEWS.find(v => v[0] === k) || [])[2] || TOP_ICON[k] || '';
